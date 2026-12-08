@@ -1,0 +1,20 @@
+services:
+  postgres:
+    image: postgres:18.7-alpine3.23
+    environment:
+      POSTGRES_DB: ihsan_development
+      POSTGRES_USER: ihsan_local
+      POSTGRES_PASSWORD: ${PG_LOCAL_PASSWORD:?Run npm run dev:up}
+      IHSAN_LOCAL_MARKER: ${IHSAN_LOCAL_MARKER:?Run npm run dev:up}
+    ports:
+      - "127.0.0.1:${PG_LOCAL_PORT:-55432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      - ./scripts/init-local-db.sh:/docker-entrypoint-initdb.d/00-local-marker.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ihsan_local -d ihsan_development"]
+      interval: 2s
+      timeout: 3s
+      retries: 25
+volumes:
+  postgres-data:

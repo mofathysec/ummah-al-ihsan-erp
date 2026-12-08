@@ -1,0 +1,38 @@
+{
+  "name": "ummah-elihsan",
+  "private": true,
+  "version": "1.0.0",
+  "workspaces": [
+    "apps/api",
+    "apps/web"
+  ],
+  "engines": {
+    "node": ">=24 <27",
+    "npm": ">=11"
+  },
+  "scripts": {
+    "dev:up": "node scripts/dev.mjs up",
+    "dev:down": "node scripts/dev.mjs down",
+    "dev:accounts:rotate": "node scripts/dev.mjs rotate",
+    "lint": "eslint apps scripts tests playwright.config.ts",
+    "typecheck": "npm run generate -w @ihsan/api && npm run typecheck --workspaces",
+    "build": "npm run generate -w @ihsan/api && npm run build --workspaces",
+    "test": "node scripts/test.mjs integration",
+    "test:e2e": "node scripts/test.mjs browser",
+    "test:startup": "node scripts/test-startup.mjs",
+    "openapi": "npm run openapi -w @ihsan/api"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "@types/node": "24.19.4",
+    "eslint": "9.39.5",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.75.0"
+  },
+  "type": "module",
+  "overrides": {
+    "deepmerge-ts": "8.0.2",
+    "effect": "3.22.6"
+  }
+}

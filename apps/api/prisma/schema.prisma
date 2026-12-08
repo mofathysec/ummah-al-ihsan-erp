@@ -1,0 +1,496 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  SYSADMIN
+  FUNDRAISER
+  ACCOUNTANT
+  FINANCE_LEAD
+  OPERATIONS
+  PROJECT_LEAD
+  HR
+  EMPLOYEE
+  DIRECTOR
+  AUDITOR
+}
+
+enum ReceiptState {
+  DRAFT
+  SUBMITTED
+  RETURNED
+  CONFIRMED
+  REVERSED
+}
+
+enum ReviewState {
+  DRAFT
+  SUBMITTED
+  RETURNED
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum PaymentState {
+  PENDING
+  UNCERTAIN
+  VOID
+  POSTED
+  REVERSED
+}
+
+enum TreasuryKind {
+  CASH
+  BANK
+}
+
+enum Method {
+  CASH
+  BANK_TRANSFER
+  CHEQUE
+}
+
+enum AccountKind {
+  ASSET
+  INCOME
+  EXPENSE
+}
+
+enum SourceKind {
+  RECEIPT
+  PAYMENT
+  TRANSFER
+  REVERSAL
+}
+
+enum RecordKind {
+  RECEIPT
+  EXPENSE
+  LEAVE
+  PAYMENT
+  TRANSFER
+  PERIOD
+  STATEMENT
+  EMPLOYEE
+  USER
+  ORGANIZATION
+}
+
+model User {
+  id           String   @id @default(uuid())
+  username     String   @unique
+  name         String
+  passwordHash String
+  role         Role
+  active       Boolean  @default(true)
+  demo         Boolean  @default(false)
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+  employee     Employee?
+  sessions     Session[]
+  memberships  Membership[]
+  rules        ApprovalRule[]
+  receipts     Receipt[]
+  expenses     Expense[]
+  events       AuditEvent[]
+  journals     Journal[]
+  attachments  Attachment[]
+  idempotency  Idempotency[]
+}
+
+model Session {
+  hash      String   @id
+  userId    String
+  csrf      String
+  expiresAt DateTime @db.Timestamptz(3)
+  user      User     @relation(fields: [userId], references: [id])
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model LoginLimit {
+  key   String   @id
+  count Int
+  until DateTime @db.Timestamptz(3)
+}
+
+model Department {
+  id        String     @id @default(uuid())
+  name      String     @unique
+  active    Boolean    @default(true)
+  projects  Project[]
+  employees Employee[]
+  rules     ApprovalRule[]
+}
+
+model Employee {
+  id           String     @id @default(uuid())
+  number       Int        @unique @default(autoincrement())
+  name         String
+  title        String
+  email        String?
+  phone        String?
+  active       Boolean    @default(true)
+  departmentId String
+  managerId    String?
+  userId       String?    @unique
+  department   Department @relation(fields: [departmentId], references: [id])
+  manager      Employee?  @relation("StaffManagement", fields: [managerId], references: [id])
+  reports      Employee[] @relation("StaffManagement")
+  user         User?      @relation(fields: [userId], references: [id])
+  requests     LeaveRequest[]
+  @@index([managerId])
+}
+
+model Project {
+  id           String     @id @default(uuid())
+  name         String     @unique
+  purpose      String
+  active       Boolean    @default(true)
+  departmentId String
+  department   Department @relation(fields: [departmentId], references: [id])
+  memberships  Membership[]
+  expenses     Expense[]
+  eligibilities FundProject[]
+  rules        ApprovalRule[]
+  @@index([departmentId])
+}
+
+model Membership {
+  userId    String
+  projectId String
+  user      User    @relation(fields: [userId], references: [id])
+  project   Project @relation(fields: [projectId], references: [id])
+  @@id([userId, projectId])
+}
+
+model ApprovalRule {
+  id           String      @id @default(uuid())
+  userId       String
+  projectId    String?
+  departmentId String?
+  limit        Decimal     @db.Decimal(16, 2)
+  active       Boolean     @default(true)
+  user         User        @relation(fields: [userId], references: [id])
+  project      Project?    @relation(fields: [projectId], references: [id])
+  department   Department? @relation(fields: [departmentId], references: [id])
+  @@index([userId, active])
+  @@index([projectId, active])
+  @@index([departmentId, active])
+}
+
+model Donor {
+  id        String    @id @default(uuid())
+  name      String
+  phone     String?
+  note      String?
+  active    Boolean   @default(true)
+  createdAt DateTime  @default(now()) @db.Timestamptz(3)
+  pledges   Pledge[]
+  receipts  Receipt[]
+  @@index([name])
+}
+
+model Campaign {
+  id       String    @id @default(uuid())
+  name     String    @unique
+  purpose  String
+  active   Boolean   @default(true)
+  pledges  Pledge[]
+  receipts Receipt[]
+}
+
+model Pledge {
+  id         String    @id @default(uuid())
+  number     Int       @unique @default(autoincrement())
+  donorId    String?
+  campaignId String?
+  amount     Decimal   @db.Decimal(16, 2)
+  date       DateTime  @db.Date
+  note       String?
+  donor      Donor?    @relation(fields: [donorId], references: [id])
+  campaign   Campaign? @relation(fields: [campaignId], references: [id])
+  receipts   Receipt[]
+}
+
+model Fund {
+  id           String              @id @default(uuid())
+  name         String              @unique
+  restriction  String?
+  active       Boolean             @default(true)
+  projects     FundProject[]
+  allocations  ReceiptAllocation[]
+  reservations Reservation[]
+}
+
+model FundProject {
+  fundId    String
+  projectId String
+  fund      Fund    @relation(fields: [fundId], references: [id])
+  project   Project @relation(fields: [projectId], references: [id])
+  @@id([fundId, projectId])
+}
+
+model Receipt {
+  id           String       @id @default(uuid())
+  number       Int          @unique @default(autoincrement())
+  date         DateTime     @db.Date
+  amount       Decimal      @db.Decimal(16, 2)
+  method       Method
+  treasuryId   String
+  reference    String
+  instruction  String?
+  donorId      String?
+  campaignId   String?
+  pledgeId     String?
+  creatorId    String
+  status       ReceiptState @default(DRAFT)
+  createdAt    DateTime     @default(now()) @db.Timestamptz(3)
+  treasury     Treasury     @relation(fields: [treasuryId], references: [id])
+  donor        Donor?       @relation(fields: [donorId], references: [id])
+  campaign     Campaign?    @relation(fields: [campaignId], references: [id])
+  pledge       Pledge?      @relation(fields: [pledgeId], references: [id])
+  creator      User         @relation(fields: [creatorId], references: [id])
+  allocations  ReceiptAllocation[]
+  journal      Journal?
+  @@index([creatorId, status])
+  @@index([status, date])
+}
+
+model ReceiptAllocation {
+  id           String        @id @default(uuid())
+  receiptId    String
+  fundId       String
+  amount       Decimal       @db.Decimal(16, 2)
+  pooled       Boolean
+  receipt      Receipt       @relation(fields: [receiptId], references: [id])
+  fund         Fund          @relation(fields: [fundId], references: [id])
+  reservations Reservation[]
+  @@unique([receiptId, fundId, pooled])
+  @@index([fundId, pooled])
+}
+
+model Expense {
+  id          String      @id @default(uuid())
+  number      Int         @unique @default(autoincrement())
+  projectId   String
+  creatorId   String
+  purpose     String
+  payee       String
+  amount      Decimal     @db.Decimal(16, 2)
+  status      ReviewState @default(DRAFT)
+  createdAt   DateTime    @default(now()) @db.Timestamptz(3)
+  project     Project     @relation(fields: [projectId], references: [id])
+  creator     User        @relation(fields: [creatorId], references: [id])
+  lines       ExpenseLine[]
+  reserves    Reservation[]
+  payments    Payment[]
+  @@index([projectId, status])
+}
+
+model ExpenseLine {
+  id          String  @id @default(uuid())
+  expenseId   String
+  description String
+  amount      Decimal @db.Decimal(16, 2)
+  expense     Expense @relation(fields: [expenseId], references: [id])
+  @@index([expenseId])
+}
+
+model Reservation {
+  id           String             @id @default(uuid())
+  expenseId    String
+  fundId       String
+  allocationId String?
+  amount       Decimal            @db.Decimal(16, 2)
+  released     Decimal            @default(0) @db.Decimal(16, 2)
+  createdAt    DateTime           @default(now()) @db.Timestamptz(3)
+  expense      Expense            @relation(fields: [expenseId], references: [id])
+  fund         Fund               @relation(fields: [fundId], references: [id])
+  allocation   ReceiptAllocation? @relation(fields: [allocationId], references: [id])
+  uses         PaymentUse[]
+  @@index([expenseId])
+  @@index([fundId, allocationId])
+}
+
+model Payment {
+  id         String       @id @default(uuid())
+  number     Int          @unique @default(autoincrement())
+  expenseId  String
+  treasuryId String
+  amount     Decimal      @db.Decimal(16, 2)
+  method     Method
+  status     PaymentState @default(PENDING)
+  reference  String?
+  date       DateTime?    @db.Date
+  createdAt  DateTime     @default(now()) @db.Timestamptz(3)
+  expense    Expense      @relation(fields: [expenseId], references: [id])
+  treasury   Treasury     @relation(fields: [treasuryId], references: [id])
+  uses       PaymentUse[]
+  journal    Journal?
+  @@index([expenseId, status])
+}
+
+model PaymentUse {
+  paymentId     String
+  reservationId String
+  amount        Decimal     @db.Decimal(16, 2)
+  payment       Payment     @relation(fields: [paymentId], references: [id])
+  reservation   Reservation @relation(fields: [reservationId], references: [id])
+  @@id([paymentId, reservationId])
+  @@index([reservationId])
+}
+
+model Account {
+  id         String        @id @default(uuid())
+  code       String        @unique
+  name       String
+  kind       AccountKind
+  treasuries Treasury[]
+  lines      JournalLine[]
+}
+
+model Treasury {
+  id          String        @id @default(uuid())
+  name        String        @unique
+  kind        TreasuryKind
+  accountId   String
+  active      Boolean       @default(true)
+  account     Account       @relation(fields: [accountId], references: [id])
+  receipts    Receipt[]
+  payments    Payment[]
+  lines       JournalLine[]
+  statements  Statement[]
+  transfersIn Transfer[]    @relation("TransferIn")
+  transfersOut Transfer[]   @relation("TransferOut")
+}
+
+model Period {
+  id        String    @id @default(uuid())
+  label     String    @unique
+  start     DateTime  @db.Date
+  end       DateTime  @db.Date
+  closedAt  DateTime? @db.Timestamptz(3)
+  journals  Journal[]
+}
+
+model Journal {
+  id          String     @id @default(uuid())
+  number      Int        @unique @default(autoincrement())
+  kind        SourceKind
+  date        DateTime   @db.Date
+  periodId    String
+  actorId     String
+  receiptId   String?    @unique
+  paymentId   String?    @unique
+  transferId  String?    @unique
+  reversesId  String?    @unique
+  reason      String?
+  createdAt   DateTime   @default(now()) @db.Timestamptz(3)
+  period      Period     @relation(fields: [periodId], references: [id])
+  actor       User       @relation(fields: [actorId], references: [id])
+  receipt     Receipt?   @relation(fields: [receiptId], references: [id])
+  payment     Payment?   @relation(fields: [paymentId], references: [id])
+  transfer    Transfer?  @relation(fields: [transferId], references: [id])
+  reverses    Journal?   @relation("Reversals", fields: [reversesId], references: [id])
+  reversal    Journal?   @relation("Reversals")
+  lines       JournalLine[]
+  @@index([periodId, date])
+}
+
+model JournalLine {
+  id         String    @id @default(uuid())
+  journalId  String
+  accountId  String
+  treasuryId String?
+  debit      Decimal   @default(0) @db.Decimal(16, 2)
+  credit     Decimal   @default(0) @db.Decimal(16, 2)
+  journal    Journal   @relation(fields: [journalId], references: [id])
+  account    Account   @relation(fields: [accountId], references: [id])
+  treasury   Treasury? @relation(fields: [treasuryId], references: [id])
+  statement  Statement?
+  @@index([journalId])
+  @@index([treasuryId])
+  @@index([accountId])
+}
+
+model Transfer {
+  id        String   @id @default(uuid())
+  number    Int      @unique @default(autoincrement())
+  fromId    String
+  toId      String
+  amount    Decimal  @db.Decimal(16, 2)
+  date      DateTime @db.Date
+  reference String
+  from      Treasury @relation("TransferOut", fields: [fromId], references: [id])
+  to        Treasury @relation("TransferIn", fields: [toId], references: [id])
+  journal   Journal?
+}
+
+model Statement {
+  id         String       @id @default(uuid())
+  treasuryId String
+  date       DateTime     @db.Date
+  amount     Decimal      @db.Decimal(16, 2)
+  reference  String
+  lineId     String?      @unique
+  treasury   Treasury     @relation(fields: [treasuryId], references: [id])
+  line       JournalLine? @relation(fields: [lineId], references: [id])
+  @@unique([treasuryId, date, reference, amount])
+}
+
+model LeaveRequest {
+  id          String      @id @default(uuid())
+  number      Int         @unique @default(autoincrement())
+  employeeId  String
+  start       DateTime    @db.Date
+  end         DateTime    @db.Date
+  reason      String
+  status      ReviewState @default(DRAFT)
+  createdAt   DateTime    @default(now()) @db.Timestamptz(3)
+  employee    Employee    @relation(fields: [employeeId], references: [id])
+  @@index([employeeId, status])
+}
+
+model Attachment {
+  id        String     @id @default(uuid())
+  kind      RecordKind
+  recordId  String
+  actorId   String
+  filename  String
+  mediaType String
+  bytes     Int
+  storageId String     @unique
+  createdAt DateTime   @default(now()) @db.Timestamptz(3)
+  actor     User       @relation(fields: [actorId], references: [id])
+  @@index([kind, recordId])
+}
+
+model AuditEvent {
+  number    BigInt     @id @default(autoincrement())
+  kind      RecordKind
+  recordId  String
+  actorId   String
+  action    String
+  reason    String?
+  data      Json?
+  createdAt DateTime   @default(now()) @db.Timestamptz(3)
+  actor     User       @relation(fields: [actorId], references: [id])
+  @@index([kind, recordId, number])
+}
+
+model Idempotency {
+  actorId     String
+  scope       String
+  key         String
+  fingerprint String
+  response    Json
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  actor       User     @relation(fields: [actorId], references: [id])
+  @@id([actorId, scope, key])
+}
