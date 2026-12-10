@@ -17,7 +17,7 @@ export const leaveTransition = z.object({
 }).refine(body => ["SUBMIT", "APPROVE"].includes(body.action) || Boolean(body.reason), { path: ["reason"] });
 
 export const employeeSummary = {
-  id: true, number: true, name: true, title: true, active: true, departmentId: true, managerId: true, userId: true,
+  id: true, number: true, name: true, title: true, active: true, hiredAt: true, departmentId: true, managerId: true, userId: true,
   department: { select: { name: true } }, manager: { select: { name: true } },
 } satisfies Prisma.EmployeeSelect;
 
@@ -116,7 +116,12 @@ export async function readLeave(actor: Actor, leaveId: string) {
   }));
   return {
     ...row, canReview: row.employee.manager?.active && row.employee.manager.userId === actor.id && row.employee.userId !== actor.id,
-    nextRole: row.status === "SUBMITTED" ? "DIRECT_MANAGER" : row.status === "DRAFT" || row.status === "RETURNED" ? "EMPLOYEE" : null,
+    nextRole: nextLeaveRole(row.status),
     ...await timeline("LEAVE", leaveId),
   };
+}
+
+export function nextLeaveRole(status: string) {
+  if (status === "SUBMITTED") return "DIRECT_MANAGER";
+  return status === "DRAFT" || status === "RETURNED" ? "EMPLOYEE" : null;
 }

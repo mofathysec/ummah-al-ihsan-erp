@@ -4,6 +4,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:net";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseEnv } from "node:util";
 
 export const root = fileURLToPath(new URL("../", import.meta.url));
 export const local = resolve(root, process.env.IHSAN_LOCAL_DIR ?? ".local");
@@ -48,7 +49,7 @@ export async function settings(create = false) {
   }
   const stat = await lstat(settingsFile);
   if (!stat.isFile() || stat.uid !== process.getuid?.() || (stat.mode & 0o077)) throw new Error("dev.env must be a regular file owned by you with permissions 0600.");
-  const values = Object.fromEntries((await readFile(settingsFile, "utf8")).trim().split("\n").map(line => line.split("=")));
+  const values = parseEnv(await readFile(settingsFile, "utf8"));
   for (const name of ["PG_LOCAL_PASSWORD", "IHSAN_LOCAL_MARKER", "APP_SECRET"]) {
     if (!/^[a-f0-9]{64}$/.test(values[name] ?? "")) throw new Error("Missing or invalid " + name + " in the local configuration.");
   }
@@ -60,6 +61,8 @@ export async function settings(create = false) {
     ...process.env, ...values,
     NODE_ENV: "development", DEMO_MODE: "true", IHSAN_LOCAL_DIR: local,
     APP_ORIGIN: origin, UPLOAD_DIR: resolve(local, "uploads"), API_HOST: "127.0.0.1", TRUST_PROXY: "loopback",
+    DEMO_TUNNEL_ORIGIN: process.env.DEMO_TUNNEL_ORIGIN ?? values.DEMO_TUNNEL_ORIGIN ?? "",
+    DEMO_QUICK_LOGIN: values.DEMO_QUICK_LOGIN ?? "true",
     API_INTERNAL_ORIGIN: "http://127.0.0.1:" + values.API_PORT,
     PORT: values.WEB_PORT,
     DATABASE_URL: "postgresql://ihsan_local:" + values.PG_LOCAL_PASSWORD + "@127.0.0.1:" + values.PG_LOCAL_PORT + "/ihsan_development",

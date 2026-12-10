@@ -21,6 +21,45 @@ export function compatibleMethod(method: Method, kind: TreasuryKind) {
 }
 
 export function organizationRoutes(router: Router) {
+  route(router, "get", "/organization-tree", { tags, summary: "Official organization structure", roles: ["SYSADMIN", "HR", "DIRECTOR", "CASE_MANAGER", "OPERATIONS"] }, async ({ actor }) => {
+    const units = await db.organizationUnit.findMany({ orderBy: { name: "asc" }, include: { program: {
+      select: { fields: { select: { id: true, name: true }, orderBy: { name: "asc" } } },
+    } } });
+    const assignments = actor.role === "SYSADMIN" || actor.role === "HR" ? await db.user.findMany({
+      select: { id: true, name: true, username: true, role: true, organizationUnitId: true, employee: { select: { department: { select: { organizationUnitId: true } } } } },
+      orderBy: { name: "asc" },
+    }) : [];
+    return { units, assignments: assignments.map(({ employee, organizationUnitId, ...user }) => ({
+      ...user, unitId: organizationUnitId ?? employee?.department.organizationUnitId ?? null,
+    })) };
+  });
+  route(router, "patch", "/staff-units/:id", { tags, summary: "Assign the administrative reporting unit", roles: admins,
+    body: z.object({ unitId: short.nullable() }),
+  }, ({ actor, body, id: userId }) => db.$transaction(async tx => {
+    if (body.unitId) found(await tx.organizationUnit.findUnique({ where: { id: body.unitId } }));
+    await tx.user.update({ where: { id: userId }, data: { organizationUnitId: body.unitId } });
+    await audit(tx, actor.id, "USER", userId, "USER_ORGANIZATION_UNIT_UPDATED", undefined, body);
+    return { ok: true };
+  }));
+  route(router, "get", "/case-project-leads", { tags, summary: "List eligible operational project delegates", roles: admins }, () =>
+    db.user.findMany({ where: { role: "PROJECT_LEAD", active: true }, select: { id: true, name: true }, orderBy: { name: "asc" } }));
+  route(router, "patch", "/project-classification/:id", { tags, summary: "Review operational field and project delegate", roles: admins,
+    body: z.object({ fieldId: short.nullable(), caseLeadId: id.nullable().optional() }),
+  }, ({ actor, body, id: projectId }) => db.$transaction(async tx => {
+    if (body.fieldId) found(await tx.programField.findUnique({ where: { id: body.fieldId } }));
+    if (body.caseLeadId) found(await tx.user.findFirst({ where: { id: body.caseLeadId, role: "PROJECT_LEAD", active: true } }));
+    await tx.project.update({ where: { id: projectId }, data: { programFieldId: body.fieldId, caseLeadId: body.caseLeadId } });
+    await audit(tx, actor.id, "ORGANIZATION", projectId, "PROJECT_FIELD_REVIEWED", undefined, body);
+    return { ok: true };
+  }));
+  route(router, "patch", "/case-access/:id", { tags, summary: "Grant independent case notes, attachments and personal export permissions", roles: admins,
+    body: z.object({ notes: z.boolean(), attachments: z.boolean(), exportPersonal: z.boolean() }),
+  }, ({ actor, body, id: userId }) => db.$transaction(async tx => {
+    found(await tx.user.findFirst({ where: { id: userId, role: "CASE_MANAGER" } }));
+    await tx.caseAccess.upsert({ where: { userId }, update: body, create: { userId, ...body } });
+    await audit(tx, actor.id, "USER", userId, "CASE_PERMISSIONS_UPDATED", undefined, body);
+    return { ok: true };
+  }));
   route(router, "get", "/departments", { tags, summary: "List departments", roles: ["SYSADMIN", "HR"] }, () =>
     db.department.findMany({ orderBy: { name: "asc" } }));
   route(router, "post", "/departments", { tags, summary: "Create a department", roles: admins, body: department }, ({ actor, body }) =>

@@ -1,0 +1,18 @@
+:root {
+  --brand-teal: #02738c;
+  --brand-deep-teal: #005461;
+  --brand-beige: #d8ac80;
+  --brand-pale-teal: #ebf4f6;
+  --brand-pale-beige: #efe6d5;
+
+  --text: #19363c;
+  --muted: #4c646b;
+  --green: var(--brand-teal);
+  --green-dark: var(--brand-deep-teal);
+  --green-light: var(--brand-pale-teal);
+  --paper: #fff;
+  --surface: #f5f8f9;
+  --line: #d5e2e6;
+  --red: #9e302b;
+  --focus: #92501d;
+}

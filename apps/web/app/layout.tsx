@@ -1,9 +1,11 @@
 import type { Metadata } from "next";
+import organization from "../../../organization.json";
 import "./styles.css";
 import { ApiProvider } from "./api";
 
 export const metadata: Metadata = {
-  title: "أمة الإحسان | نظام العمل الداخلي",
+  title: organization.name,
+  icons: { icon: "/brand/symbol.webp" },
   description: "إدارة التحصيل والتمويل والعمليات والموارد البشرية",
   robots: { index: false, follow: false },
 };

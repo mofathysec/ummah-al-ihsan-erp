@@ -4,10 +4,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { roles, useApi, useData, type Named, type PageData, type Tracked, type User } from "./api";
-import { ActionDialog, Alert, Attachments, Badge, DataTable, Facts, Field, ListControls, PageTitle, Pagination, RecordLink, Result, Section, Timeline, day, labels, ltr, numeric, today, useAction } from "./components";
+import { ActionDialog, Alert, Attachments, Badge, DataTable, Facts, Field, ListBack, ListControls, PageTitle, Pagination, RecordLink, Result, ResultCount, Section, Timeline, day, labels, ltr, numeric, today, useAction, useListLocation } from "./components";
 
 type Employee = Tracked & {
-  number: number; name: string; title: string; active: boolean; departmentId: string; department: Named;
+  number: number; name: string; title: string; active: boolean; hiredAt?: string; departmentId: string; department: Named;
   userId?: string; managerId?: string; manager?: Named; email?: string; phone?: string;
 };
 type Leave = Tracked & {
@@ -19,14 +19,33 @@ type Rule = { id: string; active: boolean; limit: string; user: Named; project?:
 
 export function EmployeeList() {
   const { session } = useApi();
-  const [page, setPage] = useState(1);
-  const [search, setSearch] = useState("");
-  const rows = useData<PageData<Employee>>("/employees?" + new URLSearchParams({ page: String(page), search }));
+  const location = useListLocation();
+  const search = location.params.get("search") ?? "";
+  const departmentId = location.params.get("departmentId") ?? "";
+  const managerId = location.params.get("managerId") ?? "";
+  const active = location.params.get("active") ?? "";
+  const rows = useData<PageData<Employee> & { departments: Named[]; managers: Named[] }>("/employees?" + new URLSearchParams({
+    page: String(location.page), search: numeric(search), ...(departmentId && { departmentId }), ...(managerId && { managerId }), ...(active && { active }),
+  }));
   return <><PageTitle title="الموظفون" action={session?.user.role === "HR" && <Link className="primary" href="/employees/new">إضافة موظف</Link>}/>
-    <Section title="دليل الموظفين"><ListControls search={search} setSearch={value => { setSearch(value); setPage(1); }} placeholder="اسم الموظف"/>
-      <Result result={rows}>{data => <><DataTable headers={["الاسم", "الوظيفة", "الإدارة", "المدير المباشر", "الحالة"]} rows={data.items.map(row => [
-        <RecordLink href={`/employees/${row.id}`}>{row.name}</RecordLink>, row.title, row.department.name, row.manager?.name ?? "—", row.active ? "نشط" : "غير نشط",
-      ])}/><Pagination data={data} onPage={setPage}/></>}</Result>
+    <Section title="دليل الموظفين"><ListControls key={search} search={search} setSearch={value => location.update({ search: value })} placeholder="اسم الموظف أو الكود"
+      onClear={search || departmentId || managerId || active ? location.clear : undefined}
+      filters={<>
+        <Field label="الإدارة"><select value={departmentId} onChange={event => location.update({ departmentId: event.target.value })}>
+          <option value="">جميع الإدارات</option>{rows?.data?.departments.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
+        </select></Field>
+        <Field label="المدير المباشر"><select value={managerId} onChange={event => location.update({ managerId: event.target.value })}>
+          <option value="">جميع المديرين</option>{rows?.data?.managers.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
+        </select></Field>
+        <Field label="الحالة"><select value={active} onChange={event => location.update({ active: event.target.value })}>
+          <option value="">جميع الحالات</option><option value="yes">نشط</option><option value="no">غير نشط</option>
+        </select></Field>
+      </>}/>
+      <Result result={rows}>{data => <><ResultCount count={data.count} visible={data.items.length}/>
+        <DataTable headers={["الاسم", "الكود", "الوظيفة", "الإدارة", "المدير المباشر", "الحالة"]} rows={data.items.map(row => [
+          <RecordLink href={location.record(row.id)}>{row.name}</RecordLink>, ltr(`EMP-${row.number}`), row.title, row.department.name,
+          row.manager?.name ?? "—", row.active ? "نشط" : "غير نشط",
+        ])}/><Pagination data={data} onPage={location.onPage}/></>}</Result>
     </Section></>;
 }
 
@@ -35,8 +54,9 @@ export function EmployeeDetail({ id }: { id: string }) {
   const result = useData<Employee>("/employees/" + id);
   return <Result result={result}>{row => <>
     <PageTitle title={row.name} description={row.title} action={session?.user.role === "HR" && <Link className="primary" href={`/employees/${id}/edit`}>تعديل بيانات الموظف</Link>}/>
+    <div className="actions"><ListBack base="/employees" label="العودة إلى دليل الموظفين"/></div>
     <Section title="بيانات الموظف"><Facts values={[
-      ["رقم الموظف", ltr(`EMP-${row.number}`)], ["الإدارة", row.department.name], ["المدير المباشر", row.manager?.name],
+      ["رقم الموظف", ltr(`EMP-${row.number}`)], ["تاريخ الالتحاق", row.hiredAt && day(row.hiredAt)], ["الإدارة", row.department.name], ["المدير المباشر", row.manager?.name],
       ["الحالة", row.active ? "نشط" : "غير نشط"], ["ارتباط حساب", row.userId ? "مرتبط" : "دون حساب"],
       ["البريد الداخلي", row.email && ltr(row.email)], ["الهاتف", row.phone && ltr(row.phone)],
     ]}/></Section>
@@ -101,16 +121,16 @@ function EmployeeEditor({ row }: { row?: Employee }) {
 }
 
 export function LeaveList({ pending = false }: { pending?: boolean }) {
-  const [page, setPage] = useState(1);
-  const [search, setSearch] = useState("");
-  const [status, setStatus] = useState("");
-  const rows = useData<PageData<Leave>>("/leave?" + new URLSearchParams({ page: String(page), search, status, ...(pending ? { pending: "1" } : {}) }));
+  const location = useListLocation();
+  const search = location.params.get("search") ?? "";
+  const status = location.params.get("status") ?? "";
+  const rows = useData<PageData<Leave>>("/leave?" + new URLSearchParams({ page: String(location.page), search, status, ...(pending ? { pending: "1" } : {}) }));
   return <><PageTitle title={pending ? "إجازات تنتظر مراجعتي" : "طلبات الإجازة"} action={!pending && <Link className="primary" href="/leave/new">طلب إجازة جديد</Link>}/>
-    <Section title="سجل الإجازات"><ListControls search={search} setSearch={value => { setSearch(value); setPage(1); }} status={status}
-      setStatus={pending ? undefined : value => { setStatus(value); setPage(1); }} statuses={["DRAFT", "SUBMITTED", "RETURNED", "APPROVED", "REJECTED", "CANCELLED"]}/>
+    <Section title="سجل الإجازات"><ListControls search={search} key={search} setSearch={value => location.update({ search: value })} status={status}
+      setStatus={pending ? undefined : value => location.update({ status: value })} onClear={search || status ? location.clear : undefined} statuses={["DRAFT", "SUBMITTED", "RETURNED", "APPROVED", "REJECTED", "CANCELLED"]}/>
       <Result result={rows}>{data => <><DataTable headers={["الطلب", "الموظف", "من تاريخ", "إلى تاريخ", "الحالة"]} rows={data.items.map(row => [
-        <RecordLink href={`/leave/${row.id}`}>{ltr(`L-${row.number}`)}</RecordLink>, row.employee.name, day(row.start), day(row.end), <Badge value={row.status}/>,
-      ])}/><Pagination data={data} onPage={setPage}/></>}</Result>
+        <RecordLink href={location.record(row.id)}>{ltr(`L-${row.number}`)}</RecordLink>, row.employee.name, day(row.start), day(row.end), <Badge value={row.status}/>,
+      ])}/><Pagination data={data} onPage={location.onPage}/></>}</Result>
     </Section></>;
 }
 
@@ -143,6 +163,7 @@ function LeaveEditor({ row }: { row?: Leave }) {
 }
 
 export function LeaveDetail({ id }: { id: string }) {
+  const fromInbox = useListLocation().params.get("fromInbox") === "1";
   const { session, request, refresh } = useApi();
   const result = useData<Leave>("/leave/" + id);
   const transition = (kind: string, reason = false) => async (form: FormData) => {
@@ -154,6 +175,7 @@ export function LeaveDetail({ id }: { id: string }) {
     const own = row.employee.userId === session?.user.id;
     const editable = own && ["DRAFT", "RETURNED"].includes(row.status);
     return <><PageTitle title={`طلب إجازة L-${row.number}`} description={row.employee.name} action={<Badge value={row.status}/>}/>
+      <div className="actions"><ListBack base={fromInbox ? "/leave/inbox" : "/leave"} label="العودة إلى طلبات الإجازة"/></div>
       <Section title="بيانات الإجازة"><Facts values={[
         ["البداية", day(row.start)], ["النهاية", day(row.end)], ["سبب الإجازة", row.reason],
         ["المدير المباشر", row.employee.manager?.name], ["الخطوة التالية", row.nextRole && labels[row.nextRole]],

@@ -1,0 +1,22 @@
+CREATE TYPE "ProjectState" AS ENUM ('PLANNED', 'IN_PROGRESS', 'COMPLETED');
+CREATE TYPE "DonorKind" AS ENUM ('INDIVIDUAL', 'ORGANIZATION');
+
+ALTER TABLE "Project"
+  ADD COLUMN "state" "ProjectState" NOT NULL DEFAULT 'PLANNED',
+  ADD COLUMN "leadId" TEXT,
+  ADD COLUMN "startDate" DATE,
+  ADD COLUMN "endDate" DATE,
+  ADD COLUMN "target" DECIMAL(16,2),
+  ADD CONSTRAINT "Project_leadId_fkey" FOREIGN KEY ("leadId") REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+CREATE INDEX "Project_leadId_state_idx" ON "Project"("leadId", "state");
+
+ALTER TABLE "Donor" ADD COLUMN "number" SERIAL NOT NULL, ADD COLUMN "kind" "DonorKind" NOT NULL DEFAULT 'INDIVIDUAL';
+CREATE UNIQUE INDEX "Donor_number_key" ON "Donor"("number");
+ALTER TABLE "Pledge" ADD COLUMN "monthly" BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE "Employee" ADD COLUMN "hiredAt" DATE;
+
+CREATE TABLE "DemoDataset" (
+  "key" TEXT PRIMARY KEY,
+  "version" INTEGER NOT NULL,
+  "initializedAt" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+);

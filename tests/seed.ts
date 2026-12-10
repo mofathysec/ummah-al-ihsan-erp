@@ -13,5 +13,10 @@ assert.equal(await db.user.count(), 0);
 const credentials: Record<string, string> = JSON.parse(process.env.IHSAN_TEST_PASSWORDS ?? "{}");
 const hashes = new Map<string, string>();
 for (const { username } of demoUsers) hashes.set(username, await hashPassword(credentials[username]));
-await db.$transaction(tx => seedDemo(tx, hashes));
+await db.$transaction(async tx => {
+  await seedDemo(tx, hashes);
+  const handler = await tx.user.findUniqueOrThrow({ where: { username: "cases.dev" } });
+  await tx.caseAccess.create({ data: { userId: handler.id, notes: true, attachments: true, exportPersonal: true } });
+  await tx.project.update({ where: { name: "دعم التعليم" }, data: { programFieldId: "education-support" } });
+});
 await db.$disconnect();

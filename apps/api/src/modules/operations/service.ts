@@ -5,7 +5,7 @@ import { check, found } from "../../errors.js";
 import { amount, id, note, pageResult, pageSize, short, skip, type Page } from "../../validation.js";
 import { actorView, audit, timeline } from "../audit/service.js";
 import { approverScope, assignedApprovers } from "../approvals/service.js";
-import { assertNoOpenPayment, consumed, fundingStatus, releaseUnused, reservationUse, unspent } from "../finance/funding.js";
+import { assertNoOpenPayment, consumed, fundBalances, fundingStatus, releaseUnused, reservationUse, unspent } from "../finance/funding.js";
 import { journalSummary } from "../finance/ledger.js";
 import { financeReaders, financeRoles, type Actor } from "../identity/security.js";
 
@@ -40,7 +40,7 @@ function expenseNext(status: ReviewState, paidFull: boolean, reserved: boolean, 
 }
 
 const expenseList = {
-  project: { select: { id: true, name: true, departmentId: true } },
+  project: { select: { id: true, name: true, departmentId: true, active: true, department: { select: { active: true } } } },
   creator: { select: actorView },
   reserves: { include: reservationUse },
   payments: { select: { status: true } },
@@ -91,7 +91,19 @@ export async function expenseDetail(actor: Actor, expenseId: string) {
       payments: { include: { treasury: { select: { name: true } }, journal: { select: journalSummary() }, uses: true }, orderBy: { number: "asc" } },
     },
   }));
-  const approvers = row.status === "SUBMITTED" ? await assignedApprovers(db, row.projectId, row.project.departmentId, row.amount, row.creatorId) : [];
+  const approvers = row.status === "SUBMITTED" && row.project.active && row.project.department.active
+    ? await assignedApprovers(db, row.projectId, row.project.departmentId, row.amount, row.creatorId) : [];
+  const canApprove = approvers.some(entry => entry.user.id === actor.id);
+  const eligibleFunding = canApprove ? await db.$transaction(async tx => {
+    const funds = await tx.fund.findMany({
+      where: { active: true, OR: [{ restriction: null }, { projects: { some: { projectId: row.projectId } } }] },
+      orderBy: { name: "asc" }, select: { id: true, name: true },
+    });
+    const values = new Map((await fundBalances(tx, funds.map(fund => fund.id))).map(item => [
+      item.fundId, item.received.minus(item.paid).minus(item.reserved),
+    ]));
+    return funds.map(fund => ({ ...fund, available: values.get(fund.id) ?? decimal(0) }));
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead }) : undefined;
   const paymentEvents = await Promise.all(row.payments.map(async payment => ({ ...payment, ...await timeline("PAYMENT", payment.id) })));
   return {
     ...row, ...reviewStatus(row), ...await timeline("EXPENSE", expenseId),
@@ -102,11 +114,11 @@ export async function expenseDetail(actor: Actor, expenseId: string) {
     })),
     payments: paymentEvents,
     approvers: [...new Map(approvers.map(entry => [entry.user.id, entry.user])).values()],
-    canApprove: approvers.some(entry => entry.user.id === actor.id),
+    canApprove, eligibleFunding,
   };
 }
 
-export async function saveExpense(tx: Tx, actor: Actor, input: ExpenseInput, expenseId?: string) {
+export async function saveExpense(tx: Tx, actor: Actor, input: ExpenseInput, expenseId?: string, seed?: { id: string; createdAt: Date }) {
   const project = await tx.project.findFirst({
     where: { id: input.projectId, active: true, department: { active: true }, memberships: { some: { userId: actor.id } } },
   });
@@ -116,7 +128,7 @@ export async function saveExpense(tx: Tx, actor: Actor, input: ExpenseInput, exp
   check(requested.lt("100000000000000"), "TOTAL_LIMIT", "المبلغ الإجمالي خارج النطاق.", 422);
   const data = { ...fields, amount: requested, lines: { create: lines } };
   if (!expenseId) {
-    const row = await tx.expense.create({ data: { ...data, creatorId: actor.id } });
+    const row = await tx.expense.create({ data: { ...data, ...seed, creatorId: actor.id } });
     await audit(tx, actor.id, "EXPENSE", row.id, "CREATED");
     return row;
   }

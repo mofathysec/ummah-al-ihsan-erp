@@ -124,7 +124,9 @@ test("financial and authorization acceptance against isolated PostgreSQL", async
     await call(`/expenses/${expenseId}/payments`, accountant, { body: { treasuryId: cash.id, method: "CASH", amount: "5500.01" }, status: 409 });
     const intent = { treasuryId: cash.id, method: "CASH", amount: "2000.00" };
     const key = randomUUID();
+    await call(`/expenses/${expenseId}/payments`, admin, { body: intent, status: 403 });
     const first = await call(`/expenses/${expenseId}/payments`, accountant, { body: intent, key });
+    await call(`/payments/${first.id}/decision`, admin, { body: { action: "POST", date, reference: "DENIED-ADMIN" }, status: 403 });
     assert.equal((await call(`/expenses/${expenseId}/payments`, accountant, { body: intent, key })).id, first.id);
     await call(`/expenses/${expenseId}/payments`, accountant, { body: intent, status: 409 });
     await call(`/payments/${first.id}/decision`, accountant, { body: { action: "UNCERTAIN", reason: "جاري التأكد من الخصم" } });
@@ -145,12 +147,77 @@ test("financial and authorization acceptance against isolated PostgreSQL", async
     assert.equal(final.totals.remaining, "4500.00");
     const expense = await call("/expenses/" + expenseId, auditor);
     assert.equal(expense.reserves[0].receipt.id, receiptId);
+    assert.equal(expense.reserves[0].allocationId, allocationId);
+    const report = await call("/reports/funds/" + education.id, auditor);
+    assert.deepEqual(sum(report), ["7000.00", "0.00", "5500.00", "1500.00"]);
+    assert.equal(report.items[0].expense.id, expenseId);
+    const movements = await call("/journals?fundId=" + education.id, auditor);
+    assert.deepEqual(movements.items.map((row: { movementAmount: string }) => row.movementAmount).sort(), ["-2000.00", "-3500.00", "7000.00"]);
+    assert.equal((await call("/journals?fundId=" + education.id + "&movement=receipts", auditor)).count, 1);
+    const journal = await call("/journals/" + firstPaymentJournal, auditor);
+    const debits = journal.lines.reduce((sum: bigint, row: { debit: string }) => sum + BigInt(row.debit.replace(".", "")), 0n);
+    const credits = journal.lines.reduce((sum: bigint, row: { credit: string }) => sum + BigInt(row.credit.replace(".", "")), 0n);
+    assert.equal(debits, credits);
+    assert.equal(journal.payment.expenseId, expenseId);
+    assert.equal(journal.actor.id, accountant.user.id);
     assert(expense.events.some((event: { action: string; actor: { id: string } }) => event.action === "APPROVED" && event.actor.id === approver.user.id));
     assert.equal(expense.payments[0].reference, "PAY-2000");
     assert.equal(expense.payments[0].attachments[0].filename, "payment-proof.pdf");
     const receipt = await call("/receipts/" + receiptId, auditor);
     assert.equal(receipt.uses[0].expense.id, expenseId);
     assert.deepEqual(receipt.uses[0].uses.map((use: { payment: { reference: string } }) => use.payment.reference).sort(), ["PAY-2000", "PAY-3500"]);
+  });
+
+  await t.test("seeded role contract: one allowed and one denied API operation per role", async () => {
+    const policy = [
+      { who: admin, allowed: "/approval-rules", denied: "/journals" },
+      { who: collector, allowed: "/receipts/" + receiptId, denied: "/reports/finance.csv" },
+      { who: accountant, allowed: "/journals/" + firstPaymentJournal, denied: "/approval-rules" },
+      { who: finance, allowed: "/periods", denied: "/users" },
+      { who: requester, allowed: "/expenses/" + expenseId, denied: "/receipts/" + receiptId },
+      { who: approver, allowed: "/expenses?pending=1", denied: "/reports/finance.csv" },
+      { who: hr, allowed: "/employees", denied: "/journals/" + firstPaymentJournal },
+      { who: employee, allowed: "/leave?mine=1", denied: "/expenses/" + expenseId },
+      { who: director, allowed: "/reports/finance", denied: "/reports/funds/" + education.id },
+      { who: auditor, allowed: "/reports/finance.csv", denied: "/journals/" + firstPaymentJournal + "/reverse", body: { date, reason: "محاولة مرفوضة" } },
+    ];
+    for (const entry of policy) {
+      await call(entry.allowed, entry.who);
+      const denied = await call(entry.denied, entry.who, { body: entry.body, status: 403 });
+      assert.equal(denied.error.code, "FORBIDDEN", entry.who.user.role);
+    }
+    const aboveLimit = await call("/expenses", requester, { body: body("10000.01", "اختبار سقف المشروع") });
+    await call(`/expenses/${aboveLimit.id}/review`, requester, { body: { action: "SUBMIT" } });
+    const projectDetail = await call("/expenses/" + aboveLimit.id, approver);
+    assert.equal(projectDetail.canApprove, false);
+    assert.equal(projectDetail.eligibleFunding, undefined);
+    const denied = await call(`/expenses/${aboveLimit.id}/review`, approver, { body: { action: "APPROVE" }, status: 403 });
+    assert.equal(denied.error.code, "APPROVAL_SCOPE");
+    assert((await call("/expenses?pending=1", finance)).items.some((row: { id: string }) => row.id === aboveLimit.id));
+    const approved = await call(`/expenses/${aboveLimit.id}/review`, finance, { body: { action: "APPROVE" } });
+    assert.equal(approved.status, "APPROVED");
+  });
+
+  await t.test("the requester can read return and rejection reasons without a financial movement", async () => {
+    const before = sum((await balance()).education);
+    const expense = await call("/expenses", requester, { body: body("50.00", "مراجعة رسوم نشاط") });
+    const path = `/expenses/${expense.id}`;
+    await call(path + "/review", requester, { body: { action: "SUBMIT" } });
+    assert.deepEqual(sum((await balance()).education), before);
+    await call(path + "/review", approver, { body: { action: "RETURN" }, status: 422 });
+    await call(path + "/review", approver, { body: { action: "RETURN", reason: "يرجى إرفاق طلب المدرسة" } });
+    const returned = await call(path, requester);
+    assert.equal(returned.status, "RETURNED");
+    assert.equal(returned.nextRole, "OPERATIONS");
+    assert.equal(returned.events.at(-1).reason, "يرجى إرفاق طلب المدرسة");
+    assert.equal(returned.events.at(-1).actor.id, approver.user.id);
+    assert(returned.events.at(-1).createdAt);
+    await call(path + "/review", requester, { body: { action: "SUBMIT" } });
+    await call(path + "/review", approver, { body: { action: "REJECT", reason: "خارج ميزانية المشروع" } });
+    const rejected = await call(path, requester);
+    assert.equal(rejected.status, "REJECTED");
+    assert.equal(rejected.events.at(-1).reason, "خارج ميزانية المشروع");
+    assert.deepEqual(sum((await balance()).education), before);
   });
 
   await t.test("oversubscription, incompatible restriction, and pooled funding", async () => {
@@ -192,6 +259,14 @@ test("financial and authorization acceptance against isolated PostgreSQL", async
     const bankLine = await call("/statements", accountant, { body: { treasuryId: bank.id, amount: "1000.00", date, reference: "BANK-01" } });
     const report = await call("/reconciliation/" + bank.id, accountant);
     assert.equal(report.openStatementCount, 1);
+    assert.equal(report.unmatchedStatementTotal, "1000.00");
+    assert.equal(report.unmatchedLedgerTotal, "1000.00");
+    const extra = await call("/statements", accountant, { body: { treasuryId: bank.id, amount: "25.00", date, reference: "UNMATCHED" } });
+    const difference = await call("/reconciliation/" + bank.id, auditor);
+    assert.equal(difference.difference, "25.00");
+    assert.equal(difference.unmatchedStatementTotal, "1025.00");
+    assert.equal(difference.unmatchedLedgerTotal, "1000.00");
+    assert.equal((await call(`/statements/${extra.id}/candidates`, auditor)).count, 0);
     const movement = report.movements.find((row: { journal: { id: string } }) => row.journal.id === transfer.journalId);
     const candidates = await call(`/statements/${bankLine.id}/candidates`, accountant);
     assert.equal(candidates.items[0].id, movement.id);

@@ -36,7 +36,7 @@ const payment = document.extend({
 });
 const expenseDetail = expense.extend({
   ...tracked, ...commitment, project: named, creator: named, canApprove: z.boolean(),
-  approvers: z.array(named), lines: z.array(z.looseObject({ id: uuid, description: z.string(), amount: money })),
+  approvers: z.array(named), eligibleFunding: z.array(named.extend({ available: money })).optional(), lines: z.array(z.looseObject({ id: uuid, description: z.string(), amount: money })),
   reserves: z.array(reservation.omit({ allocationId: true }).extend({
     fund: z.looseObject({ name: z.string(), restriction: z.string().nullable() }), paid: money, unused: money,
     specificallyAssigned: z.boolean(), receipt: document.optional().describe("Only present when the source is specifically assigned and the caller can read financial records"),
@@ -56,11 +56,17 @@ const statement = z.looseObject({ id: uuid, treasuryId: uuid, date: day, amount:
 const pagination = <T extends z.ZodType>(item: T) => z.looseObject({
   items: z.array(item), count: z.number().int(), page: z.number().int(), pageSize: z.number().int(),
 });
+const project = named.extend({
+  state: z.enum(["PLANNED", "IN_PROGRESS", "COMPLETED"]), purpose: z.string(), lead: named.nullable(),
+  department: named, startDate: day.nullable(), endDate: day.nullable(), target: money.nullable(),
+  code: z.string().nullable(), location: z.string().nullable(), draft: z.boolean(),
+});
+const donor = named.extend({ number: z.number().int(), kind: z.enum(["INDIVIDUAL", "ORGANIZATION"]), active: z.boolean() });
 const ok = z.object({ ok: z.boolean() });
 const schemas: Record<string, z.ZodType> = {
   "get /health": z.object({ status: z.literal("ready") }),
   "post /auth/logout": ok,
-  "get /receipts": pagination(receipt.extend({ nextRole: state })),
+  "get /receipts": pagination(receipt.extend({ nextRole: state, fundNames: z.array(z.string()) })),
   "get /receipts/:id": receiptDetail,
   "post /receipts": receipt,
   "patch /receipts/:id": receipt,
@@ -75,7 +81,7 @@ const schemas: Record<string, z.ZodType> = {
   "post /expenses/:id/reserve": z.object({ id: uuid, reservations: z.array(reservation) }),
   "post /expenses/:id/payments": payment,
   "post /payments/:id/decision": payment.extend({ journalId: uuid.optional() }),
-  "get /journals": pagination(journal),
+  "get /journals": pagination(journal.extend({ movementAmount: money })),
   "get /journals/:id": journal,
   "post /journals/:id/reverse": journalLink.extend({ journalId: uuid }),
   "get /periods": z.array(period),
@@ -87,6 +93,9 @@ const schemas: Record<string, z.ZodType> = {
     fund: named, pooled: balances,
     specific: z.array(balances.extend({ id: uuid, receipt: document, amount: money })),
   }),
+  "get /reports/funds/:id": pagination(z.looseObject({
+    id: uuid, createdAt: timestamp, expense: document, amount: money, released: money, paid: money, reserved: money, specificallyAssigned: z.boolean(),
+  })).extend({ ...balances.shape, fund: named }),
   "get /reports/finance": z.looseObject({
     asOf: timestamp,
     totals: balances.extend({ cash: money, donationIncome: money, ledgerExpense: money }),
@@ -95,7 +104,7 @@ const schemas: Record<string, z.ZodType> = {
   }),
   "get /reconciliation/:id": z.looseObject({
     treasury, statementTotal: money, ledgerTotal: money, difference: money,
-    openStatementCount: z.number().int(), openMovementCount: z.number().int(),
+    unmatchedStatementTotal: money, unmatchedLedgerTotal: money, openStatementCount: z.number().int(), openMovementCount: z.number().int(),
     statements: z.array(statement), movements: z.array(z.looseObject({ id: uuid, amount: money, journal: document })),
   }),
   "get /statements/:id": statement.extend(tracked),
@@ -103,12 +112,33 @@ const schemas: Record<string, z.ZodType> = {
   "post /statements": statement,
   "post /statements/:id/match": statement,
   "post /statements/:id/unmatch": statement,
-  "get /leave": pagination(leave),
+  "get /leave": pagination(leave.extend({ nextRole: state })),
   "get /leave/:id": leave.extend({ ...tracked, canReview: z.boolean(), nextRole: state }),
   "post /leave": leave,
   "patch /leave/:id": leave,
   "post /leave/:id/review": leave,
   "get /pledges": pagination(document.extend({ amount: money, collected: money, outstanding: money })),
+  "get /donors": pagination(donor),
+  "get /donors/:id": pagination(receipt.pick({ id: true, number: true, date: true, status: true, amount: true })).extend({
+    donor, confirmed: money, lastReceipt: day.nullable(), outstanding: money, projects: z.array(named),
+  }),
+  "get /project-directory": pagination(project.extend({ totals: balances.nullable(), collected: money.nullable() })).extend({
+    asOf: z.iso.date(), leads: z.array(named),
+  }),
+  "get /project-directory/:id": z.looseObject({
+    project, totals: balances.nullable(), collected: money.nullable(), asOf: z.iso.date(), canSeeMovements: z.boolean(),
+    pledges: z.object({ promised: money, collected: money, outstanding: money }).nullable(),
+    pending: z.array(document.extend({ purpose: z.string(), approvers: z.array(named) })),
+    states: z.array(z.object({ status: z.enum(ReviewState), count: z.number().int() })),
+  }),
+  "get /project-directory/:id/movements": pagination(z.looseObject({
+    id: uuid, kind: z.enum(["FUNDING", "PAID", "RESERVED"]), date: timestamp, amount: money, fund: z.string(),
+    receiptId: uuid.nullable().optional(), expenseId: uuid.nullable(), paymentId: uuid.nullable(),
+  })).extend({ project: named, asOf: z.iso.date(), totals: balances, collected: money }),
+  "get /project-directory/:id/records": pagination(z.union([
+    expense.pick({ id: true, number: true, purpose: true, amount: true, status: true }),
+    attachment.pick({ id: true, filename: true }).extend({ createdAt: timestamp, kind: z.string() }),
+  ])),
   "get /audit/finance": pagination(event.extend({ kind: z.string(), recordId: uuid })),
 };
 const arrays = new Set(["/users", "/departments", "/projects", "/approval-rules", "/campaigns", "/accounts"]);

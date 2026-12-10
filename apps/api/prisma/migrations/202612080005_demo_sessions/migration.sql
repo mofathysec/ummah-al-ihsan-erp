@@ -1,0 +1,1 @@
+ALTER TABLE "Session" ADD COLUMN "quickDemo" BOOLEAN NOT NULL DEFAULT false;

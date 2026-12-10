@@ -105,3 +105,9 @@ Express owns REST, sessions, authorization and transactions so browser and integ
 ## Demonstration policy and open decisions
 
 Seeded approval limits, funding modes, chart of accounts, posting mappings, and project restrictions are demonstration policy requiring Finance sign-off. Initial receipt posting debits treasury and credits donations. Expense settlement debits project expense and credits treasury. Transfers use balance-sheet accounts. Confirm statutory account codes, reporting periods, approval thresholds, cash handling, donor instruction vocabulary, retention, role assignments, and operational segregation before live use. Preserved instructions are reviewed by Finance when verifying receipt splits. The MVP uses cash-basis settlement and manual statement entry with one-to-one matching. Full payroll, attendance devices, inventory, procurement, live bank integrations and donor self-service are separate future modules.
+
+## Branded operations and acceptance extension
+
+`organization.json` owns the official display name. The UI embeds the supplied Foundation artwork, offers scoped print previews through the existing read APIs, and keeps finance queue filters and viewport position for the current browser session. Expense approvers receive only current available amounts from project-eligible funds, with no supplier or donor data added to that view. Approval does not move money. Fund reports include paginated reservation records and journal drill-downs with amounts attributable to the selected fund, treasury, or transaction type. The underlying ledger, database identifiers, and storage paths retain their existing structure.
+
+See [brand identity](brand/identity.ar.md), [staff workflows](users/user-roles-and-workflows.ar.md), and [acceptance evidence](qa/erp-acceptance.ar.md).

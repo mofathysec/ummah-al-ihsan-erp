@@ -1,39 +1,39 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { isFinance, readsFinance, useApi, useData, type Balances, type Fund, type JournalLink, type Named, type PageData, type Tracked, type Treasury } from "./api";
-import { ActionDialog, Alert, Attachments, Badge, DataTable, Facts, Field, FieldError, ListControls, PageTitle, Pagination, RecordLink, Result, Section, Timeline, day, egp, labels, ltr, numeric, piastres, today, useAction } from "./components";
+import { ActionDialog, Alert, Attachments, Badge, DataTable, DocumentSummary, Facts, Field, FieldError, ListBack, ListControls, PageTitle, Pagination, RecordLink, Result, ResultCount, Section, Timeline, day, egp, labels, ltr, numeric, piastres, today, useAction, useDocumentAnchor, useListLocation } from "./components";
 
 type Project = Named & { purpose: string; department: Named };
-type Payment = Tracked & { number: number; status: string; amount: string; reference?: string; date?: string; treasury: Treasury; journal?: JournalLink };
-type Expense = Tracked & {
+export type Payment = Tracked & { createdAt: string; uses: { reservationId: string; amount: string }[]; number: number; status: string; amount: string; reference?: string; date?: string; treasury: Treasury; journal?: JournalLink & { reversal?: JournalLink } };
+export type Expense = Tracked & {
   number: number; project: Project; projectId: string; creator: Named; purpose: string; payee: string; amount: string; status: string;
   nextRole?: string; paid: string; reserved: string; outstanding: string; fundingStatus: string; paymentStatus: string;
   lines: { id: string; description: string; amount: string }[];
-  reserves: { id: string; fund: Fund; amount: string; unused: string; paid: string; released: string; specificallyAssigned: boolean; receipt?: JournalLink }[];
-  payments: Payment[]; canApprove: boolean; approvers: Named[];
+  reserves: { id: string; fund: Fund; amount: string; unused: string; paid: string; released: string; specificallyAssigned: boolean; allocationId?: string; receipt?: JournalLink }[];
+  payments: Payment[]; canApprove: boolean; approvers: Named[]; eligibleFunding?: (Named & { available: string })[];
 };
 
 export function ExpenseList({ pending = false }: { pending?: boolean }) {
   const { session } = useApi();
-  const [page, setPage] = useState(1);
-  const [search, setSearch] = useState("");
-  const [status, setStatus] = useState("");
-  const filter = new URLSearchParams({ page: String(page), search, status, ...(pending ? { pending: "1" } : {}) });
+  const location = useListLocation();
+  const search = location.params.get("search") ?? "";
+  const status = location.params.get("status") ?? "";
+  const filter = new URLSearchParams({ page: String(location.page), search: numeric(search), status, ...(pending ? { pending: "1" } : {}) });
   const rows = useData<PageData<Expense>>("/expenses?" + filter);
   return <>
     <PageTitle title={pending ? "طلبات تنتظر اعتمادي" : "طلبات الصرف"}
       description={pending ? "الطلبات المقدمة ضمن نطاق اعتمادك وحد المبلغ." : "تابع الاعتماد والحجز والدفع لكل طلب."}
       action={session?.user.role === "OPERATIONS" && <Link className="primary" href="/expenses/new">طلب صرف جديد</Link>}/>
-    <Section title="سجل الطلبات"><ListControls search={search} setSearch={value => { setSearch(value); setPage(1); }} status={status}
-      setStatus={pending ? undefined : value => { setStatus(value); setPage(1); }}
+    <Section title="سجل الطلبات"><ListControls search={search} key={search} setSearch={value => location.update({ search: value })} status={status}
+      setStatus={pending ? undefined : value => location.update({ status: value })} onClear={search || status ? location.clear : undefined}
       statuses={["DRAFT", "SUBMITTED", "RETURNED", "APPROVED", "REJECTED", "CANCELLED"]}/>
-      <Result result={rows}>{data => <><DataTable headers={["الطلب", "المشروع", "المبلغ", "الاعتماد", "المحجوز", "المدفوع", "الخطوة التالية"]} rows={data.items.map(row => [
-        <RecordLink href={`/expenses/${row.id}`}>{row.purpose}</RecordLink>, row.project.name, egp(row.amount), <Badge value={row.status}/>,
+      <Result result={rows}>{data => <><ResultCount count={data.count} visible={data.items.length}/><DataTable headers={["الطلب", "المشروع", "المبلغ", "الاعتماد", "المحجوز", "المدفوع", "الخطوة التالية"]} rows={data.items.map(row => [
+        <RecordLink href={location.record(row.id)}>{row.purpose}</RecordLink>, row.project.name, egp(row.amount), <Badge value={row.status}/>,
         egp(row.reserved), egp(row.paid), row.nextRole ? labels[row.nextRole] : "—",
-      ])} empty={pending ? "لا توجد طلبات ضمن قائمة اعتمادك." : "لا توجد طلبات صرف مطابقة."}/><Pagination data={data} onPage={setPage}/></>}</Result>
+      ])} empty={pending ? "لا توجد طلبات ضمن قائمة اعتمادك." : "لا توجد طلبات صرف مطابقة."}/><Pagination data={data} onPage={location.onPage}/></>}</Result>
     </Section>
   </>;
 }
@@ -86,9 +86,9 @@ function ExpenseEditor({ initial }: { initial?: Expense }) {
   </>;
 }
 
-function FundingSource({ funds, index, position }: { funds: Fund[]; index: number; position: number }) {
+function FundingSource({ funds, index, position, projectId }: { funds: Fund[]; index: number; position: number; projectId: string }) {
   const [selected, setSelected] = useState("");
-  const sources = useData<{ pooled: Balances; specific: ({ id: string; receipt: JournalLink } & Balances)[] }>(selected ? "/funds/" + selected + "/sources" : null);
+  const sources = useData<{ pooled: Balances; specific: ({ id: string; receipt: JournalLink } & Balances)[] }>(selected ? "/funds/" + selected + "/sources?projectId=" + projectId : null);
   return <div className="form-row">
     <Field label={`صندوق التمويل ${position}`}><select name={"fund-" + index} required value={selected} onChange={event => setSelected(event.target.value)}>
       <option value="">اختر الصندوق</option>{funds.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}</select></Field>
@@ -118,7 +118,7 @@ function ReserveDialog({ expense }: { expense: Expense }) {
     <p>يرتبط الحجز بطلب {expense.purpose} ويخفض المتاح في المصادر المختارة.</p>
     <Alert error={funds?.error}/><FieldError name="choices" error={error}/>
     {splits.map((index, position) => <div key={index}>
-      <FundingSource index={index} position={position + 1} funds={funds?.data?.filter(fund => fund.active && (!fund.restriction || fund.projects.some(row => row.projectId === expense.projectId))) ?? []}/>
+      <FundingSource projectId={expense.projectId} index={index} position={position + 1} funds={funds?.data?.filter(fund => fund.active && (!fund.restriction || fund.projects.some(row => row.projectId === expense.projectId))) ?? []}/>
       {splits.length > 1 && <button className="secondary" type="button" onClick={() => setSplits(values => values.filter(value => value !== index))}>إزالة المصدر</button>}
     </div>)}
     <button className="secondary" type="button" disabled={splits.length >= 30} onClick={() => { setSplits(values => [...values, sequence]); setSequence(sequence + 1); }}>إضافة مصدر</button>
@@ -160,10 +160,11 @@ function PaymentDetail({ payment, expense, finance }: { payment: Payment; expens
     await request(`/payments/${payment.id}/decision`, { method: "POST", body, financial: true });
     refresh();
   };
-  return <details className="payment" open={open}><summary>{ltr(`P-${payment.number}`)} <strong>{egp(payment.amount)}</strong> <Badge value={payment.status}/></summary>
+  return <details className="payment" id={`payment-${payment.id}`} open={open}><summary>{ltr(`P-${payment.number}`)} <strong>{egp(payment.amount)}</strong> <Badge value={payment.status}/></summary>
     <Facts values={[["المصدر", payment.treasury.name], ["المستفيد", expense.payee], ["مرجع التسوية", payment.reference && ltr(payment.reference)],
       ["تاريخ الدفع", day(payment.date)], ["القيد", payment.journal && readsFinance(session!.user.role) &&
         <RecordLink href={`/journals/${payment.journal.id}`}>{ltr(`J-${payment.journal.number}`)}</RecordLink>]]}/>
+    <Link className="secondary" href={`/expenses/${expense.id}/payments/${payment.id}/print`}>معاينة طباعة سند الصرف</Link>
     {finance && open && <div className="actions">
       <ActionDialog title="إثبات الدفع" onSubmit={decide("POST")}>{error => <>
         <p>سيُثبت خصم {egp(payment.amount)} من {payment.treasury.name} إلى {expense.payee} ويُستهلك ذلك الجزء من الحجز.</p>
@@ -184,8 +185,11 @@ function PaymentDetail({ payment, expense, finance }: { payment: Payment; expens
 }
 
 export function ExpenseDetail({ id }: { id: string }) {
+  const fromInbox = useSearchParams().get("fromInbox") === "1";
   const { session, request, refresh } = useApi();
   const result = useData<Expense>("/expenses/" + id);
+  const caseLinks = useData<{ deliveries: number }>(session && readsFinance(session.user.role) ? "/case-financial-links/" + id : null);
+  useDocumentAnchor(Boolean(result?.data));
   return <Result result={result}>{row => {
     const user = session!.user;
     const owner = row.creator.id === user.id;
@@ -198,16 +202,32 @@ export function ExpenseDetail({ id }: { id: string }) {
     };
     const reason = (error?: Error) => <Field label="السبب" name="reason" error={error}><textarea name="reason" maxLength={1500} required/></Field>;
     return <>
-      <PageTitle title={`طلب صرف E-${row.number}`} description={row.purpose} action={<Badge value={row.status}/>}/>
+      <DocumentSummary title={`طلب صرف E-${row.number}`} purpose={row.purpose} amount={row.amount} status={row.status} next={row.nextRole}
+        links={<><a href="#expense-lines">البنود</a><a href="#expense-funding">مصادر التمويل</a>
+          {row.payments.length > 0 && <a href="#expense-payments">الدفعات والقيود</a>}
+          <a href="#expense-evidence">المستندات</a><a href="#expense-history">سجل الاعتماد والأحداث</a></>}/>
+      <div className="actions"><ListBack base={fromInbox ? "/expenses/inbox" : "/expenses"} label="العودة إلى طلبات الصرف"/></div>
       <Section title="تفاصيل طلب الصرف">
-        <Facts values={[["المشروع", row.project.name], ["المستفيد", row.payee], ["مقدم الطلب", row.creator.name], ["المبلغ المعتمد أو المطلوب", egp(row.amount)],
-          ["المحجوز المتبقي", egp(row.reserved)], ["المدفوع", egp(row.paid)], ["المتبقي للدفع", egp(row.outstanding)],
-          ["الخطوة التالية", row.nextRole && labels[row.nextRole]], ["المعتمدون المختصون", row.approvers.map(approver => approver.name).join("، ") || "—"]]}/>
+        <Facts values={[["المشروع", row.project.name], ["المستفيد", row.payee], ["مقدم الطلب", row.creator.name],
+          ["محجوز", egp(row.reserved)], ["مدفوع", egp(row.paid)], ["متبقي الطلب", egp(row.outstanding)], ["المعتمدون المختصون", row.approvers.map(approver => approver.name).join("، ") || "—"]]}/>
+        {!!caseLinks?.data?.deliveries && <p className="subtle">عمليات تقديم خدمات مرتبطة بطلب الصرف {caseLinks.data.deliveries}</p>}
+        <p className="subtle funding-definition">المحجوز التزام لهذا الطلب لم يُصرف بعد. المدفوع هو صافي الدفعات المثبتة. المتاح للصرف يُحسب لكل صندوق بعد خصم المدفوع والحجز غير المستخدم.</p>
         <div className="actions">
           {draft && <><Link className="primary" href={`/expenses/${id}/edit`}>تعديل الطلب</Link>
             <ActionDialog title="إرسال للاعتماد" onSubmit={review("SUBMIT")}>{() => <p>يُرسل طلب {row.purpose} بقيمة {egp(row.amount)} للمراجعة.</p>}</ActionDialog></>}
           {row.canApprove && row.status === "SUBMITTED" && <>
-            <ActionDialog title="اعتماد الطلب" onSubmit={review("APPROVE")}>{() => <p>توافق على صرف {egp(row.amount)} لـ{row.payee}. تنفذ المالية الحجز والدفع.</p>}</ActionDialog>
+            <ActionDialog title="اعتماد الطلب" onSubmit={review("APPROVE")}>{() => <>
+              <Facts values={[["مقدم الطلب", row.creator.name], ["المشروع", row.project.name], ["الغرض", row.purpose],
+                ["المستفيد", row.payee], ["قيمة الطلب", egp(row.amount)]]}/>
+              <div>
+                <h3>الأدلة الداعمة</h3>
+                {row.attachments.length ? <ul className="files">{row.attachments.map(file =>
+                  <li key={file.id}><a href={`/api/v1/attachments/${file.id}`}>{file.filename}</a></li>)}</ul> : <p>لم ترفق مستندات بهذا الطلب.</p>}
+              </div>
+              <DataTable headers={["الصندوق المؤهل", "متاح للصرف"]} rows={(row.eligibleFunding ?? []).map(fund => [fund.name, egp(fund.available)])}
+                empty="لا توجد صناديق نشطة مؤهلة لهذا المشروع."/>
+              <p>يحوّل الاعتماد الطلب إلى المالية لاختيار المصدر وحجزه. يبقى الرصيد والمتاح للصرف كما هما حتى تنفيذ الحجز.</p>
+            </>}</ActionDialog>
             <ActionDialog title="إعادة للتعديل" onSubmit={review("RETURN", true)}>{reason}</ActionDialog>
             <ActionDialog title="رفض الطلب" destructive onSubmit={review("REJECT", true)}>{reason}</ActionDialog>
           </>}
@@ -222,16 +242,16 @@ export function ExpenseDetail({ id }: { id: string }) {
               <><p>يُحرر الحجز غير المستخدم وتبقى الدفعات المثبتة في السجل.</p>{reason(error)}</>}</ActionDialog>}
         </div>
       </Section>
-      <Section title="بنود الطلب"><DataTable headers={["الوصف", "المبلغ"]} rows={row.lines.map(line => [line.description, egp(line.amount)])}/></Section>
-      <Section title="مصادر التمويل الفعلية"><DataTable headers={["الصندوق", "المصدر", "متبقي الحجز", "مدفوع", "محرر"]} rows={row.reserves.map(reserve => [
+      <Section title="بنود الطلب" id="expense-lines"><DataTable headers={["الوصف", "المبلغ"]} rows={row.lines.map(line => [line.description, egp(line.amount)])}/></Section>
+      <Section title="مصادر التمويل الفعلية" id="expense-funding"><DataTable headers={["الصندوق", "المصدر", "متبقي الحجز", "مدفوع", "محرر"]} rows={row.reserves.map(reserve => [
         reserve.fund.name,
-        reserve.receipt ? <RecordLink href={`/receipts/${reserve.receipt.id}`}>{ltr(`R-${reserve.receipt.number}`)}</RecordLink>
+        reserve.receipt ? <RecordLink href={`/receipts/${reserve.receipt.id}${reserve.allocationId ? "#allocation-" + reserve.allocationId : ""}`}>{ltr(`R-${reserve.receipt.number}`)}</RecordLink>
           : reserve.specificallyAssigned ? "تخصيص مباشر للتحصيل" : "تمويل مجمّع من الصندوق",
         egp(reserve.unused), egp(reserve.paid), egp(reserve.released),
       ])} empty="لم يُحجز تمويل لهذا الطلب."/></Section>
-      {row.payments.length > 0 && <Section title="الدفعات">{row.payments.map(payment => <PaymentDetail key={payment.id} payment={payment} expense={row} finance={finance}/>)}</Section>}
-      <Attachments record={row} path="expenses" canUpload={draft || finance}/>
-      <Timeline events={row.events}/>
+      {row.payments.length > 0 && <Section title="الدفعات" id="expense-payments">{row.payments.map(payment => <PaymentDetail key={payment.id} payment={payment} expense={row} finance={finance}/>)}</Section>}
+      <Attachments record={row} path="expenses" canUpload={draft || finance} id="expense-evidence"/>
+      <Timeline events={row.events} id="expense-history"/>
     </>;
   }}</Result>;
 }

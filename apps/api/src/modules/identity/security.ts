@@ -3,6 +3,7 @@ import type { Request } from "express";
 import { Prisma, Role } from "@prisma/client";
 import { db } from "../../db.js";
 import { config } from "../../config.js";
+import { quickDemoConfigured, verifiedDemoEnvironment } from "../../demo-environment.js";
 import { check } from "../../errors.js";
 
 export const sessionUser = { id: true, username: true, name: true, role: true, active: true, demo: true } satisfies Prisma.UserSelect;
@@ -36,13 +37,28 @@ export function sessionHash(req: Request) {
   const value = selected?.slice(name.length + 1);
   return value && /^[a-zA-Z0-9_-]{43}$/.test(value) ? digest(value) : undefined;
 }
-export async function authenticate(req: Request) {
-  const hash = sessionHash(req);
+export function nativeSessionHash(req: Request) {
+  const raw = /^Bearer ([a-zA-Z0-9_-]{43})$/.exec(req.get("authorization") ?? "")?.[1];
+  return raw && !req.get("origin") && !req.get("cookie") ? digest("native:" + raw) : undefined;
+}
+
+export async function authenticate(req: Request, transport: "read" | "web" | "native" = "web") {
+  const hash = transport === "native" ? nativeSessionHash(req) : sessionHash(req) ?? (transport === "read" ? nativeSessionHash(req) : undefined);
   check(hash, "LOGIN_REQUIRED", "سجّل الدخول للمتابعة.", 401);
   const session = await db.session.findUnique({ where: { hash }, include: { user: { select: sessionUser } } });
-  check(session && session.expiresAt > new Date() && session.user.active, "LOGIN_REQUIRED", "انتهت الجلسة. سجّل الدخول للمتابعة.", 401);
+  check(session && session.expiresAt > new Date() && session.user.active &&
+    (!session.quickDemo || (session.user.demo && quickDemoConfigured())) &&
+    (!(session.user.demo || session.quickDemo) || await verifiedDemoEnvironment()),
+  "LOGIN_REQUIRED", "انتهت الجلسة. سجّل الدخول للمتابعة.", 401);
   return session;
 }
-export function sameOrigin(req: Request) {
-  check(req.get("origin") === config().origin, "BAD_ORIGIN", "تعذّر التحقق من مصدر الطلب.", 403);
+export async function sameOrigin(req: Request) {
+  const origin = req.get("origin");
+  const settings = config();
+  const allowed =
+    origin &&
+    (origin === settings.origin ||
+      ((origin === settings.tunnelOrigin || origin === settings.localhostOrigin) &&
+        await verifiedDemoEnvironment()));
+  check(allowed, "BAD_ORIGIN", "تعذّر التحقق من مصدر الطلب.", 403);
 }

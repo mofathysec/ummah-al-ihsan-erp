@@ -13,7 +13,9 @@
   "scripts": {
     "dev:up": "node scripts/dev.mjs up",
     "dev:down": "node scripts/dev.mjs down",
-    "dev:accounts:rotate": "node scripts/dev.mjs rotate",
+    "dev:accounts:rotate": "node scripts/dev.mjs prepare",
+    "demo:accounts:prepare": "node scripts/dev.mjs prepare",
+    "demo:seed": "node scripts/dev.mjs seed",
     "lint": "eslint apps scripts tests playwright.config.ts",
     "typecheck": "npm run generate -w @ihsan/api && npm run typecheck --workspaces",
     "build": "npm run generate -w @ihsan/api && npm run build --workspaces",

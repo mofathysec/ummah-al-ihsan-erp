@@ -1,6 +1,13 @@
 const api = process.env.API_INTERNAL_ORIGIN ?? "http://127.0.0.1:4000";
+const demoTunnel = process.env.NODE_ENV === "development" && process.env.DEMO_MODE === "true"
+  ? process.env.DEMO_TUNNEL_ORIGIN
+  : undefined;
+const tunnelUrl = demoTunnel ? URL.parse(demoTunnel) : null;
 export default {
   agentRules: false,
+  ...(tunnelUrl?.protocol === "https:" && tunnelUrl.origin === demoTunnel && !tunnelUrl.hostname.includes("*") && {
+    allowedDevOrigins: [tunnelUrl.hostname],
+  }),
   experimental: { agentUpgrade: false },
   distDir: process.env.IHSAN_NEXT_DIST_DIR ?? ".next",
   devIndicators: false,

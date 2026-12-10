@@ -9,11 +9,13 @@ GRANT INSERT ON
   "User", "Session", "LoginLimit", "Department", "Employee", "Project", "Membership", "ApprovalRule",
   "Donor", "Campaign", "Pledge", "Fund", "FundProject", "Receipt", "ReceiptAllocation", "Expense",
   "ExpenseLine", "Reservation", "Payment", "PaymentUse", "Treasury", "Period", "Journal", "JournalLine",
-  "Transfer", "Statement", "LeaveRequest", "Attachment", "AuditEvent", "Idempotency"
+  "Transfer", "Statement", "LeaveRequest", "Attachment", "AuditEvent", "Idempotency", "CaseAccess", "BeneficiaryHousehold", "BeneficiaryPerson", "CaseFile", "CaseMember",
+  "CaseReferral", "CaseDelivery", "CaseFollowup", "CommunityEstimate",
+  "ProjectStage", "ProjectUpdate", "ServiceType", "ServiceProject", "ServiceProgram"
   TO :"runtime_role";
 GRANT UPDATE ON
   "User", "Session", "LoginLimit", "Department", "Employee", "Project", "ApprovalRule",
   "Donor", "Campaign", "Fund", "Receipt", "Expense", "Reservation", "Payment", "Treasury", "Period",
-  "Statement", "LeaveRequest"
+  "Statement", "LeaveRequest", "CaseAccess", "CaseFile", "CaseReferral", "ProjectStage", "ServiceType"
   TO :"runtime_role";
 GRANT DELETE ON "Session", "LoginLimit", "Membership", "ReceiptAllocation", "ExpenseLine" TO :"runtime_role";

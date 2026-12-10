@@ -59,7 +59,8 @@ export async function reserveExpense(tx: Tx, actor: Actor, expenseId: string, ch
       "INELIGIBLE_FUND", "قيود الصندوق لا تسمح بتمويل هذا المشروع.", 422);
     if (allocationId) {
       const allocation = found(await tx.receiptAllocation.findUnique({ where: { id: allocationId }, include: { receipt: true } }));
-      check(allocation.fundId === fundId && !allocation.pooled && allocation.receipt.status === "CONFIRMED", "INELIGIBLE_ALLOCATION", "توزيع التحصيل غير متاح للتخصيص.", 422);
+      check(allocation.fundId === fundId && !allocation.pooled && allocation.receipt.status === "CONFIRMED" &&
+        (!allocation.projectId || allocation.projectId === expense.projectId), "INELIGIBLE_ALLOCATION", "توزيع التحصيل غير متاح للتخصيص.", 422);
     }
     const balance = await balances(tx, fundId, allocationId ?? null);
     check(balance.available.gte(choice.amount), "FUND_UNAVAILABLE", "المبلغ المطلوب يتجاوز التمويل المتاح للمصدر.");
@@ -77,4 +78,24 @@ export function fundingStatus(amount: Money, reserves: Reserved[]) {
     fundingStatus: reserved.isZero() ? "NONE" : reserved.plus(paid).eq(amount) ? "FULL" : "PARTIAL",
     paymentStatus: paid.isZero() ? "NONE" : paid.eq(amount) ? "FULL" : "PARTIAL",
   };
+}
+
+export function fundBalances(tx: Tx, ids?: string[]) {
+  if (ids?.length === 0) return Promise.resolve([]);
+  return tx.$queryRaw<{ fundId: string; received: Money; reserved: Money; paid: Money }[]>`
+        WITH income AS (
+          SELECT a."fundId", sum(a.amount) AS received FROM "ReceiptAllocation" a
+          JOIN "Receipt" r ON r.id = a."receiptId" WHERE r.status = 'CONFIRMED' GROUP BY a."fundId"
+        ), expense AS (
+          SELECT v."fundId", sum(v.amount - v.released) AS committed, sum(coalesce(u.paid, 0)) AS paid
+          FROM "Reservation" v LEFT JOIN (
+            SELECT u."reservationId", sum(u.amount) AS paid FROM "PaymentUse" u
+            JOIN "Payment" p ON p.id = u."paymentId" WHERE p.status = 'POSTED' GROUP BY u."reservationId"
+          ) u ON u."reservationId" = v.id GROUP BY v."fundId"
+        )
+        SELECT f.id AS "fundId", coalesce(i.received, 0) AS received,
+          coalesce(e.committed - e.paid, 0) AS reserved, coalesce(e.paid, 0) AS paid
+        FROM "Fund" f LEFT JOIN income i ON i."fundId" = f.id LEFT JOIN expense e ON e."fundId" = f.id
+        ${ids ? Prisma.sql`WHERE f.id IN (${Prisma.join(ids)})` : Prisma.empty}
+      `;
 }

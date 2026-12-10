@@ -2,13 +2,14 @@
 
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 
-export type Role = "SYSADMIN" | "FUNDRAISER" | "ACCOUNTANT" | "FINANCE_LEAD" | "OPERATIONS" | "PROJECT_LEAD" | "HR" | "EMPLOYEE" | "DIRECTOR" | "AUDITOR";
+export type Role = "SYSADMIN" | "FUNDRAISER" | "ACCOUNTANT" | "FINANCE_LEAD" | "OPERATIONS" | "PROJECT_LEAD" | "HR" | "EMPLOYEE" | "DIRECTOR" | "AUDITOR" | "CASE_MANAGER";
 export type User = { id: string; name: string; username: string; role: Role; active: boolean };
-export type Session = { user: User; csrf: string; demo: boolean };
+export type Session = { user: User; csrf: string; demo: boolean; quickLogin: boolean };
+export type DemoAccount = { id: string; name: string; role: Role; label: string; department: string; description: string };
 export type PageData<T> = { items: T[]; page: number; pageSize: number; count: number };
 export type Named = { id: string; name: string; active?: boolean };
 export type Evidence = { id: string; filename: string; bytes: number };
-export type Event = { number: string; actor: Named; action: string; reason?: string; createdAt: string };
+export type Event = { number: string; actor: Named; action: string; reason?: string; createdAt: string; happenedOn?: string };
 export type Tracked = { id: string; events: Event[]; attachments: Evidence[] };
 export type Treasury = Named & { kind: "CASH" | "BANK" };
 export type Fund = Named & { restriction?: string; projects: { projectId: string }[] };
@@ -70,12 +71,24 @@ export function ApiProvider({ children }: { children: ReactNode }) {
     void requestJson<Session>("/auth/me", { signal: request.signal }).then(setSession, () => undefined).finally(() => {
       if (!request.signal.aborted) setLoading(false);
     });
-    return () => request.abort();
+    const hide = (event: PageTransitionEvent) => {
+      if (event.persisted) document.documentElement.classList.add("restoring-session");
+    };
+    const restore = (event: PageTransitionEvent) => {
+      if (event.persisted) window.location.reload();
+    };
+    window.addEventListener("pagehide", hide);
+    window.addEventListener("pageshow", restore);
+    return () => {
+      request.abort();
+      window.removeEventListener("pagehide", hide);
+      window.removeEventListener("pageshow", restore);
+    };
   }, []);
   const request: Request = useCallback(async (path, options) => {
     try { return await requestJson(path, options, session); }
     catch (error) {
-      if (error instanceof ApiError && error.status === 401 && path !== "/auth/login") setSession(null);
+      if (error instanceof ApiError && error.code === "LOGIN_REQUIRED") setSession(current => current === session ? null : current);
       throw error;
     }
   }, [session]);
@@ -105,8 +118,8 @@ export function useData<T>(path: string | null) {
 }
 
 export const roles: Record<Role, string> = {
-  SYSADMIN: "مسؤول النظام", FUNDRAISER: "تنمية الموارد", ACCOUNTANT: "المحاسب", FINANCE_LEAD: "مدير المالية",
-  OPERATIONS: "العمليات", PROJECT_LEAD: "مدير المشروع", HR: "الموارد البشرية", EMPLOYEE: "الموظف", DIRECTOR: "المدير التنفيذي", AUDITOR: "المراجع المالي",
+  SYSADMIN: "مسؤول النظام", FUNDRAISER: "مسؤول تنمية الموارد", ACCOUNTANT: "المحاسب", FINANCE_LEAD: "مدير المالية",
+  CASE_MANAGER: "مسؤول إدارة الحالات وتسجيل المستفيدين", OPERATIONS: "مسؤول العمليات", PROJECT_LEAD: "مدير المشروع", HR: "مسؤول الموارد البشرية", EMPLOYEE: "الموظف", DIRECTOR: "المدير التنفيذي", AUDITOR: "المراجع المالي",
 };
 export const isFinance = (role: Role) => ["ACCOUNTANT", "FINANCE_LEAD"].includes(role);
 export const readsFinance = (role: Role) => isFinance(role) || role === "AUDITOR";

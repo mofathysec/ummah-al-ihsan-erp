@@ -19,7 +19,7 @@ export async function isolated() {
   const tag = randomBytes(5).toString("hex");
   Object.assign(process.env, {
     IHSAN_LOCAL_DIR: ".local/t-" + tag, IHSAN_COMPOSE_PROJECT: "ihsan-test-" + tag,
-    IHSAN_NEXT_DIST_DIR: ".next/test-" + tag, IHSAN_NEXT_TSCONFIG: ".local/tsconfig-" + tag + ".json", NODE_ENV: "development",
+    IHSAN_NEXT_DIST_DIR: ".local/next-test-" + tag, IHSAN_NEXT_TSCONFIG: ".local/tsconfig-" + tag + ".json", NODE_ENV: "development",
   });
   const ports = new Set();
   while (ports.size < 3) ports.add(await port());

@@ -4,11 +4,11 @@ export const db = new PrismaClient();
 export type Tx = Prisma.TransactionClient;
 
 // Shared by financial posting, funding decisions, and edits that can release funding.
-export async function financialTransaction<T>(work: (tx: Tx) => Promise<T>): Promise<T> {
+export async function financialTransaction<T>(work: (tx: Tx) => Promise<T>, timeout = 20_000): Promise<T> {
   return db.$transaction(async tx => {
     await tx.$queryRaw`SELECT 1::int FROM pg_advisory_xact_lock(20261208, 1)`;
     return work(tx);
-  }, { maxWait: 10_000, timeout: 20_000 });
+  }, { maxWait: 10_000, timeout });
 }
 
 export const decimal = (value: Prisma.Decimal.Value) => new Prisma.Decimal(value);

@@ -1,7 +1,7 @@
 import type { Router } from "express";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
-import { db, financialTransaction } from "../../db.js";
+import { db, financialTransaction, total } from "../../db.js";
 import { check, found } from "../../errors.js";
 import { route } from "../../http.js";
 import { accountingDate, amount, date, id, note, pageQuery, pageResult, pageSize, short, signedAmount, skip } from "../../validation.js";
@@ -40,11 +40,12 @@ export function financeRoutes(router: Router) {
     await audit(tx, actor.id, "PERIOD", periodId, "CLOSED", body.reason);
     return row;
   }));
-  route(router, "get", "/funds/:id/sources", { tags, summary: "Pooled and specific available funding", roles: financeReaders }, ({ id: fundId }) =>
+  route(router, "get", "/funds/:id/sources", { tags, summary: "Pooled and specific available funding", roles: financeReaders, query: z.object({ projectId: id.optional() }) }, ({ id: fundId, query }) =>
     db.$transaction(async tx => {
       const fund = found(await tx.fund.findUnique({ where: { id: fundId } }));
       const allocations = await tx.receiptAllocation.findMany({
-        where: { fundId, pooled: false, receipt: { status: "CONFIRMED" } },
+        where: { fundId, pooled: false, receipt: { status: "CONFIRMED" },
+          ...(query.projectId && { OR: [{ projectId: null }, { projectId: query.projectId }] }) },
         include: { receipt: { select: { id: true, number: true } } }, orderBy: { receipt: { number: "desc" } },
       });
       const specific = await Promise.all(allocations.map(async row => ({ ...row, ...await balances(tx, fundId, row.id) })));
@@ -60,24 +61,37 @@ export function financeRoutes(router: Router) {
     ({ actor, body, req }) => financialAction(req, actor, "transfer", body, tx => transfer(tx, actor, body)));
   route(router, "get", "/journals", {
     tags, summary: "Find journals by number, fund or treasury", roles: financeReaders,
-    query: pageQuery.extend({ fundId: id.optional(), treasuryId: id.optional() }),
+    query: pageQuery.extend({ fundId: id.optional(), treasuryId: id.optional(), movement: z.enum(["receipts", "payments"]).optional() }),
   }, async ({ query }) => {
     const number = Number(query.search);
     const fundId = query.fundId;
-    const fundSources: Prisma.JournalWhereInput[] = fundId ? [
-      { receipt: { allocations: { some: { fundId } } } },
-      { payment: { uses: { some: { reservation: { fundId } } } } },
-    ] : [];
+    const fundSources: Prisma.JournalWhereInput[] = [
+      ...(query.movement === "payments" ? [] : [{ receipt: { allocations: { some: { fundId } } } }]),
+      ...(query.movement === "receipts" ? [] : [{ payment: { uses: { some: { reservation: { fundId } } } } }]),
+    ];
+    const sources = {
+      receipt: { select: { allocations: { where: { fundId }, select: { amount: true } } } },
+      payment: { select: { uses: { where: { reservation: { fundId } }, select: { amount: true } } } },
+    } satisfies Prisma.JournalInclude;
     const where: Prisma.JournalWhereInput = {
-      number: query.search && Number.isInteger(number) && number > 0 && number <= 2147483647 ? number : undefined,
+      number: query.search ? Number.isInteger(number) && number > 0 && number <= 2147483647 ? number : 0 : undefined,
       lines: query.treasuryId ? { some: { treasuryId: query.treasuryId } } : undefined,
-      OR: fundId ? [...fundSources, { reverses: { OR: fundSources } }] : undefined,
+      OR: fundId || query.movement ? [...fundSources, { reverses: { OR: fundSources } }] : undefined,
     };
     const [items, count] = await db.$transaction([
-      db.journal.findMany({ where, orderBy: { number: "desc" }, skip: skip(query), take: pageSize, include: { lines: true, reversal: { select: { id: true } } } }),
+      db.journal.findMany({ where, orderBy: { number: "desc" }, skip: skip(query), take: pageSize, include: { lines: true, reversal: { select: { id: true } }, ...sources, reverses: { select: sources } } }),
       db.journal.count({ where }),
     ]);
-    return pageResult(items, count, query);
+    return pageResult(items.map(({ receipt, payment, reverses, ...row }) => {
+      const source = reverses ?? { receipt, payment };
+      const debits = total(row.lines, line => line.debit);
+      const treasuryMovement = total(row.lines.filter(line => line.treasuryId === query.treasuryId), line => line.debit.minus(line.credit));
+      const fundMovement = total(source.receipt?.allocations ?? [], entry => entry.amount)
+        .minus(total(source.payment?.uses ?? [], entry => entry.amount));
+      const movementAmount = query.treasuryId ? treasuryMovement : fundId || query.movement
+        ? fundMovement.times(reverses ? -1 : 1) : debits;
+      return { ...row, movementAmount };
+    }), count, query);
   });
   route(router, "get", "/journals/:id", { tags, summary: "Journal and source-document links", roles: financeReaders }, async ({ id: journalId }) => {
     const row = found(await db.journal.findUnique({

@@ -77,7 +77,7 @@ export async function reverse(tx: Tx, actor: Actor, journalId: string, input: z.
 export async function reconciliation(tx: Tx, treasuryId: string, page: number, movementPage: number) {
   const pageSize = 30;
   const treasury = found(await tx.treasury.findFirst({ where: { id: treasuryId, kind: "BANK" } }));
-  const [statements, movements, statementSum, ledgerSum, statementCount, openStatementCount, openMovementCount] = await Promise.all([
+  const [statements, movements, statementSum, ledgerSum, unmatchedStatements, unmatchedLedger, statementCount, openStatementCount, openMovementCount] = await Promise.all([
     tx.statement.findMany({ where: { treasuryId }, include: { line: { select: { id: true, journalId: true } } }, orderBy: [{ lineId: { sort: "asc", nulls: "first" } }, { date: "desc" }, { id: "desc" }], skip: (page - 1) * pageSize, take: pageSize }),
     tx.journalLine.findMany({
       where: { treasuryId, statement: null }, include: { journal: { select: { id: true, number: true, date: true, kind: true } } },
@@ -85,6 +85,8 @@ export async function reconciliation(tx: Tx, treasuryId: string, page: number, m
     }),
     tx.statement.aggregate({ where: { treasuryId }, _sum: { amount: true } }),
     tx.journalLine.aggregate({ where: { treasuryId }, _sum: { debit: true, credit: true } }),
+    tx.statement.aggregate({ where: { treasuryId, lineId: null }, _sum: { amount: true } }),
+    tx.journalLine.aggregate({ where: { treasuryId, statement: null }, _sum: { debit: true, credit: true } }),
     tx.statement.count({ where: { treasuryId } }),
     tx.statement.count({ where: { treasuryId, lineId: null } }),
     tx.journalLine.count({ where: { treasuryId, statement: null } }),
@@ -92,7 +94,10 @@ export async function reconciliation(tx: Tx, treasuryId: string, page: number, m
   const statementTotal = statementSum._sum.amount ?? decimal(0);
   const ledgerTotal = (ledgerSum._sum.debit ?? decimal(0)).minus(ledgerSum._sum.credit ?? decimal(0));
   return {
-    treasury, statements, movements: movements.map(row => ({ ...row, amount: row.debit.minus(row.credit) })),
+    treasury, statements,
+    unmatchedStatementTotal: unmatchedStatements._sum.amount ?? decimal(0),
+    unmatchedLedgerTotal: (unmatchedLedger._sum.debit ?? decimal(0)).minus(unmatchedLedger._sum.credit ?? decimal(0)),
+    movements: movements.map(row => ({ ...row, amount: row.debit.minus(row.credit) })),
     page, movementPage, pageSize, statementCount, statementTotal, ledgerTotal, difference: statementTotal.minus(ledgerTotal), openStatementCount, openMovementCount,
   };
 }

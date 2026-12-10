@@ -1,6 +1,8 @@
 import type { Router } from "express";
 import { Prisma } from "@prisma/client";
-import { db, decimal, total, type Money } from "../../db.js";
+import { db, decimal, total } from "../../db.js";
+import { found } from "../../errors.js";
+import { balances, consumed, fundBalances, reservationUse, unspent } from "../finance/funding.js";
 import { route } from "../../http.js";
 import { pageQuery, pageResult, pageSize, skip } from "../../validation.js";
 import { actorView } from "../audit/service.js";
@@ -8,6 +10,7 @@ import { financeReaders } from "../identity/security.js";
 
 const tags = ["Reporting"];
 const readers = [...financeReaders, "DIRECTOR" as const];
+const reportQuery = pageQuery.pick({ page: true, search: true });
 
 async function summary() {
   return db.$transaction(async tx => {
@@ -15,21 +18,7 @@ async function summary() {
       tx.fund.findMany({ orderBy: { name: "asc" } }),
       tx.treasury.findMany({ orderBy: { name: "asc" } }),
       tx.journalLine.groupBy({ by: ["treasuryId"], where: { treasuryId: { not: null } }, _sum: { debit: true, credit: true } }),
-      tx.$queryRaw<{ fundId: string; received: Money; reserved: Money; paid: Money }[]>`
-        WITH income AS (
-          SELECT a."fundId", sum(a.amount) AS received FROM "ReceiptAllocation" a
-          JOIN "Receipt" r ON r.id = a."receiptId" WHERE r.status = 'CONFIRMED' GROUP BY a."fundId"
-        ), expense AS (
-          SELECT v."fundId", sum(v.amount - v.released) AS committed, sum(coalesce(u.paid, 0)) AS paid
-          FROM "Reservation" v LEFT JOIN (
-            SELECT u."reservationId", sum(u.amount) AS paid FROM "PaymentUse" u
-            JOIN "Payment" p ON p.id = u."paymentId" WHERE p.status = 'POSTED' GROUP BY u."reservationId"
-          ) u ON u."reservationId" = v.id GROUP BY v."fundId"
-        )
-        SELECT f.id AS "fundId", coalesce(i.received, 0) AS received,
-          coalesce(e.committed - e.paid, 0) AS reserved, coalesce(e.paid, 0) AS paid
-        FROM "Fund" f LEFT JOIN income i ON i."fundId" = f.id LEFT JOIN expense e ON e."fundId" = f.id
-      `,
+      fundBalances(tx),
       tx.journalLine.aggregate({ where: { account: { kind: "INCOME" } }, _sum: { debit: true, credit: true } }),
       tx.journalLine.aggregate({ where: { account: { kind: "EXPENSE" } }, _sum: { debit: true, credit: true } }),
     ]);
@@ -58,16 +47,49 @@ async function summary() {
 }
 
 export function reportingRoutes(router: Router) {
-  route(router, "get", "/reports/finance", { tags, summary: "Authoritative finance balances; director receives institution-wide totals only", roles: readers },
-    async ({ actor }) => {
-      const report = await summary();
-      return actor.role === "DIRECTOR" ? { asOf: report.asOf, totals: report.totals } : report;
-    });
-  route(router, "get", "/reports/finance.csv", { tags, summary: "Export fund balances as CSV", roles: financeReaders, download: "text/csv" },
-    async ({ res }) => {
+  route(router, "get", "/reports/finance", {
+    tags, summary: "Authoritative finance balances; director receives institution-wide totals only", roles: readers, query: reportQuery,
+  }, async ({ actor, query }) => {
+    const report = await summary();
+    if (actor.role === "DIRECTOR") return { asOf: report.asOf, totals: report.totals };
+    if (!query.page && !query.search) return report;
+    const matching = report.funds.filter(row => row.name.toLocaleLowerCase("ar").includes(query.search?.toLocaleLowerCase("ar") ?? ""));
+    const funds = matching.slice(skip(query), skip(query) + pageSize);
+    return {
+      ...report, funds, fundPage: pageResult(funds, matching.length, query),
+      filteredTotals: {
+        received: total(matching, row => row.received), paid: total(matching, row => row.paid),
+        reserved: total(matching, row => row.reserved), available: total(matching, row => row.available),
+        remaining: total(matching, row => row.remaining),
+      },
+    };
+  });
+  route(router, "get", "/reports/funds/:id", {
+    tags, summary: "Fund balances and reservation movements", roles: financeReaders, query: pageQuery.pick({ page: true }),
+  }, ({ id, query }) => db.$transaction(async tx => {
+    const fund = found(await tx.fund.findUnique({ where: { id } }));
+    const where = { fundId: id };
+    const [balance, reservations, count] = await Promise.all([
+      balances(tx, id),
+      tx.reservation.findMany({
+        where, skip: skip(query), take: pageSize, orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        include: { ...reservationUse, expense: { select: { id: true, number: true, purpose: true } } },
+      }),
+      tx.reservation.count({ where }),
+    ]);
+    return {
+      fund, ...balance,
+      ...pageResult(reservations.map(row => ({
+        id: row.id, createdAt: row.createdAt, expense: row.expense, amount: row.amount, released: row.released,
+        paid: consumed(row), reserved: unspent(row), specificallyAssigned: Boolean(row.allocationId),
+      })), count, query),
+    };
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead }));
+  route(router, "get", "/reports/finance.csv", { tags, summary: "Export fund balances as CSV", roles: financeReaders, query: reportQuery.pick({ search: true }), download: "text/csv" },
+    async ({ res, query }) => {
       const report = await summary();
       const text = (value: string) => '"' + (/^[=+@\-\t\r]/.test(value) ? "'" : "") + value.replaceAll('"', '""') + '"';
-      const rows = report.funds.map(row => [
+      const rows = report.funds.filter(row => row.name.toLocaleLowerCase("ar").includes(query.search?.toLocaleLowerCase("ar") ?? "")).map(row => [
         text(row.name), row.received.toFixed(2), row.reserved.toFixed(2), row.paid.toFixed(2), row.available.toFixed(2), row.remaining.toFixed(2),
       ].join(","));
       res.attachment("fund-balances-egp.csv").type("text/csv").send("\uFEFFالصندوق,التحصيل,الحجز,المدفوع,المتاح,المتبقي\r\n" + rows.join("\r\n"));

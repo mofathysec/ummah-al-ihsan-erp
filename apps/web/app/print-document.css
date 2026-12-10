@@ -1,0 +1,36 @@
+.print-layout { max-width: 210mm; margin-inline: auto; padding: 1rem; }
+.print-controls { display: flex; flex-wrap: wrap; gap: .65rem; justify-content: space-between; margin-block: .5rem 1rem; }
+.print-sheet { background: white; color: var(--text); padding: clamp(1rem, 4vw, 2rem); border: 1px solid var(--line); border-radius: .65rem; overflow-wrap: anywhere; }
+.print-letterhead { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-bottom: .85rem; border-bottom: 2px solid var(--brand-deep-teal); }
+.print-letterhead h1 { color: var(--brand-deep-teal); }
+.print-number { font-size: 1.1rem; font-weight: 720; }
+.print-brand { display: grid; justify-items: center; gap: .35rem; }
+.print-brand img { display: block; width: 6.625rem; height: auto; }
+.print-brand .official-name { font-size: .81rem; }
+.print-status { display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem; margin-block: .7rem; }
+.print-status strong { color: var(--red); }
+.print-sheet .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.print-table { min-width: 0; margin-block: .8rem 1.2rem; table-layout: auto; }
+.print-table caption { text-align: start; font-weight: 750; color: var(--brand-deep-teal); padding-block-end: .35rem; }
+.print-table td:last-child, .print-table th:last-child { width: 34%; }
+.print-table th { white-space: normal; }
+.print-table :is(td, th) { padding: .45rem .55rem; }
+.print-evidence li { overflow-wrap: anywhere; }
+@media (max-width: 420px) {
+  .print-letterhead { align-items: start; }
+  .print-brand { max-width: 52%; }
+  .print-brand img { width: 5.5rem; }
+  .print-brand .official-name { font-size: .72rem; }
+}
+@media print {
+  @page { size: A4 portrait; margin: 14mm; }
+  :root, body { margin: 0; background: white; print-color-adjust: exact; }
+  .print-layout { max-width: none; padding: 0; }
+  .print-controls, nextjs-portal { display: none !important; }
+  .print-sheet { border: 0; border-radius: 0; padding: 0; font-size: 10pt; }
+  .print-letterhead, .print-status, .print-sheet .facts > div, .print-table tr, .print-evidence li { break-inside: avoid; }
+  .print-table thead { display: table-header-group; }
+  .print-table caption, .print-evidence h2 { break-after: avoid; }
+  .print-table :is(td, th) { padding: 2.4mm; }
+  .print-brand img { width: 26mm; }
+}

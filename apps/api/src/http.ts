@@ -21,7 +21,8 @@ type Options<B extends Shape, Q extends Shape> = {
   summary: string;
   tags: string[];
   respond?: z.ZodType;
-  multipart?: boolean;
+  native?: boolean;
+  multipart?: true | "details";
   download?: "application/octet-stream" | "text/csv";
 };
 
@@ -41,9 +42,13 @@ export function route<B extends Shape = undefined, Q extends Shape = undefined>(
   const operation = {
     summary: options.summary, tags: options.tags, parameters,
     ...(options.roles && { "x-roles": options.roles }),
-    security: options.public ? [] : [{ session: [] }],
+    security: options.public ? [] : options.native ? [{ mobileSession: [] }]
+      : method === "get" ? [{ session: [] }, { mobileSession: [] }] : [{ session: [] }],
     requestBody: options.multipart
-      ? { required: true, content: { "multipart/form-data": { schema: { type: "object", required: ["file"], properties: { file: { type: "string", format: "binary" } } } } } }
+      ? { required: true, content: { "multipart/form-data": { schema: { type: "object",
+        required: options.multipart === "details" ? ["file", "details"] : ["file"],
+        properties: { file: { type: "string", format: "binary" }, ...(options.multipart === "details" && { details: { type: "string", description: "Follow-up form encoded as JSON" } }) },
+      } } } }
       : options.body && { required: true, content: { "application/json": { schema: z.toJSONSchema(options.body, { io: "input" }) } } },
     responses: {
       200: {
@@ -57,11 +62,13 @@ export function route<B extends Shape = undefined, Q extends Shape = undefined>(
   };
   (contract[pathWithParameters] ??= {})[method] = operation;
   router[method](path, async (req, res) => {
-    if (method !== "get") sameOrigin(req);
+    if (options.native) {
+      check(!req.get("origin") && !req.get("cookie"), "BAD_ORIGIN", "استخدم تطبيق الهاتف لهذا المسار.", 403);
+    } else if (method !== "get") await sameOrigin(req);
     let actor: Actor | undefined;
     let csrf = "";
     if (!options.public) {
-      const session = await authenticate(req);
+      const session = await authenticate(req, options.native ? "native" : method === "get" ? "read" : "web");
       actor = session.user;
       csrf = session.csrf;
       if (method !== "get") check(req.get("x-csrf-token") === csrf, "CSRF", "تعذّر التحقق من رمز الجلسة.", 403);

@@ -2,17 +2,20 @@ import { Role } from "@prisma/client";
 import type { Tx } from "./db.js";
 import { accountingDate, cairoDate } from "./validation.js";
 
+export const caseDemoUser = { username: "cases.dev", role: Role.CASE_MANAGER, label: "مسؤول إدارة الحالات وتسجيل المستفيدين", name: "ريم حمدي", alias: "cases", department: "إدارة الحالات", description: "البحث الميداني وإحالات البرامج وتقارير المستفيدين" } as const;
+
 export const demoUsers = [
-  { username: "sysadmin.dev", role: Role.SYSADMIN, label: "مسؤول النظام", name: "عمر سالم" },
-  { username: "fundraiser.dev", role: Role.FUNDRAISER, label: "مسؤول تنمية الموارد", name: "مريم ناصر" },
-  { username: "accountant.dev", role: Role.ACCOUNTANT, label: "محاسب", name: "يوسف محمود" },
-  { username: "financelead.dev", role: Role.FINANCE_LEAD, label: "مدير المالية", name: "هبة عادل" },
-  { username: "operations.dev", role: Role.OPERATIONS, label: "مقدم طلبات العمليات", name: "نور أحمد" },
-  { username: "projectlead.dev", role: Role.PROJECT_LEAD, label: "مدير مشروع", name: "خالد حسن" },
-  { username: "hr.dev", role: Role.HR, label: "مسؤول الموارد البشرية", name: "منى أمين" },
-  { username: "employee.dev", role: Role.EMPLOYEE, label: "موظف", name: "سلمى عاطف" },
-  { username: "director.dev", role: Role.DIRECTOR, label: "المدير التنفيذي", name: "طارق سعد" },
-  { username: "auditor.dev", role: Role.AUDITOR, label: "مراجع مالي", name: "ليلى فؤاد" },
+  { username: "sysadmin.dev", role: Role.SYSADMIN, label: "مسؤول النظام", name: "عمارة محمد", alias: "admin", department: "إدارة النظام", description: "إدارة الحسابات والصلاحيات وسياسات الاعتماد" },
+  { username: "fundraiser.dev", role: Role.FUNDRAISER, label: "مسؤول تنمية الموارد", name: "مريم ناصر", alias: "fundraising", department: "تنمية الموارد", description: "متابعة المتبرعين والتعهدات وتسجيل التحصيل" },
+  { username: "accountant.dev", role: Role.ACCOUNTANT, label: "محاسب", name: "يوسف محمود", alias: "finance", department: "المالية", description: "تأكيد التحصيلات وحجز التمويل وتسجيل الصرف" },
+  { username: "financelead.dev", role: Role.FINANCE_LEAD, label: "مدير المالية", name: "هبة عادل", alias: "financelead", department: "المالية", description: "اعتماد الصرف ومتابعة التقارير والفترات المالية" },
+  { username: "operations.dev", role: Role.OPERATIONS, label: "مقدم طلبات العمليات", name: "نور أحمد", alias: "ops", department: "العمليات والبرامج", description: "إنشاء طلبات الصرف ومتابعتها" },
+  { username: "projectlead.dev", role: Role.PROJECT_LEAD, label: "مدير مشروع", name: "خالد حسن", alias: "projects", department: "العمليات والبرامج", description: "متابعة المشروعات واعتماد طلبات الصرف" },
+  { username: "hr.dev", role: Role.HR, label: "مسؤول الموارد البشرية", name: "منى أمين", alias: "hr", department: "الموارد البشرية", description: "إدارة ملفات الموظفين ومتابعة الإجازات" },
+  { username: "employee.dev", role: Role.EMPLOYEE, label: "موظف", name: "سلمى عاطف", alias: "employee", department: "العمليات والبرامج", description: "عرض الملف الوظيفي وتقديم طلبات الإجازة" },
+  { username: "director.dev", role: Role.DIRECTOR, label: "المدير التنفيذي", name: "طارق سعد", alias: "director", department: "الإدارة التنفيذية", description: "متابعة المشروعات وقراءة ملخص الأرصدة" },
+  { username: "auditor.dev", role: Role.AUDITOR, label: "مراجع مالي", name: "ليلى فؤاد", alias: "audit", department: "المراجعة المالية", description: "مراجعة القيود والمستندات وتتبع حركة الأموال" },
+  caseDemoUser,
 ] as const;
 
 export async function seedDemo(tx: Tx, hashes: Map<string, string>) {

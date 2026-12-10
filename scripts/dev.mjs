@@ -99,10 +99,12 @@ async function start(env) {
   await command("npm", ["run", "demo", "-w", "@ihsan/api", "--", "init"], { env });
   if (cancelStartup) return;
   const bin = resolve(root, "node_modules/.bin");
+  const web = resolve(root, "apps/web");
+  const next = resolve(bin, "next");
   application(resolve(bin, "tsx"), ["watch", "src/server.ts"], resolve(root, "apps/api"), env);
   await ready(env.API_INTERNAL_ORIGIN + "/api/v1/health", children);
   if (cancelStartup) return;
-  application(resolve(bin, "next"), ["dev", "--hostname", "127.0.0.1"], resolve(root, "apps/web"), env);
+  application(next, ["dev", "--hostname", "127.0.0.1"], web, env);
   await ready(env.APP_ORIGIN, children);
   await ready(env.APP_ORIGIN + "/api/v1/health", children);
   console.log("Web " + env.APP_ORIGIN);
@@ -112,26 +114,39 @@ async function start(env) {
 }
 
 try {
-  if (process.env.NODE_ENV === "production") throw new Error("Local development commands cannot run with NODE_ENV=production.");
-  prerequisites();
-  await privateDirectory();
-  if (mode === "down") {
+  if (mode === "status") {
+    process.exitCode = await signalSupervisor("ping") ? 0 : 1;
+  } else if (mode === "stop") {
     await signalSupervisor("stop");
-    if (await lstat(settingsFile).catch(() => null)) {
+  } else {
+    if (process.env.NODE_ENV === "production") throw new Error("Local development commands cannot run with NODE_ENV=production.");
+    prerequisites();
+    await privateDirectory();
+    if (mode === "down") {
+      await signalSupervisor("stop");
+      if (await lstat(settingsFile).catch(() => null)) {
+        const env = await settings();
+        await command("docker", composeArgs(["stop"]), { env });
+      }
+    } else if (mode === "prepare" || mode === "seed") {
       const env = await settings();
-      await command("docker", composeArgs(["stop"]), { env });
-    }
-  } else if (mode === "rotate") {
-    const env = await settings();
-    const running = output("docker", composeArgs(["ps", "--status", "running", "-q", "postgres"]), { env });
-    if (!running.stdout?.trim()) throw new Error("Start the local database with npm run dev:up first.");
-    await dependencies();
-    await command("npm", ["run", "generate", "-w", "@ihsan/api"], { env });
-    await command("npm", ["run", "demo", "-w", "@ihsan/api", "--", "rotate"], { env });
-  } else if (mode === "up") {
-    for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => { void stopChildren(); });
-    await start(await settings(true));
-  } else throw new Error("Choose up, down, or rotate.");
+      const running = output("docker", composeArgs(["ps", "--status", "running", "-q", "postgres"]), { env });
+      if (!running.stdout?.trim() && mode === "prepare") {
+        const existing = output("docker", composeArgs(["ps", "-a", "-q", "postgres"]), { env });
+        if (!existing.stdout?.trim()) throw new Error("Initialize the local demo with npm run dev:up first.");
+        await checkPort(env.PG_LOCAL_PORT);
+        await command("docker", composeArgs(["up", "-d", "--wait", "--wait-timeout", "90", "postgres"]), { env });
+      } else if (!running.stdout?.trim()) throw new Error("Start the local database with npm run dev:up first.");
+      await dependencies();
+      await command("npm", ["run", "generate", "-w", "@ihsan/api"], { env });
+      await command("npm", ["run", "--silent", "demo", "-w", "@ihsan/api", "--", "verify"], { env });
+      await command("npm", ["run", "migrate", "-w", "@ihsan/api"], { env });
+      await command("npm", ["run", "demo", "-w", "@ihsan/api", "--", mode], { env });
+    } else if (mode === "up") {
+      for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => { void stopChildren(); });
+      await start(await settings(true));
+    } else throw new Error("Choose up, down, stop, status, prepare, or seed.");
+  }
 } catch (error) {
   if (!cancelStartup) { console.error(error.message); process.exitCode = 1; }
   await stopChildren();

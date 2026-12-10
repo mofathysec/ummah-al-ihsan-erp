@@ -27,3 +27,12 @@ export const skip = (query: Page) => (Number(query.page ?? 1) - 1) * pageSize;
 export function pageResult<T>(items: T[], count: number, query: Page) {
   return { items, count, page: Number(query.page ?? 1), pageSize };
 }
+
+export function recordNumber(search: string | undefined, prefix: string) {
+  const value = search?.toUpperCase().replace(/[٠-٩۰-۹]/g, digit =>
+    String(digit.charCodeAt(0) - (digit.charCodeAt(0) < 1776 ? 1632 : 1776)));
+  const digits = value?.startsWith(prefix + "-") ? value.slice(prefix.length + 1) : value;
+  if (!digits || !/^\d+$/.test(digits)) return undefined;
+  const number = Number(digits);
+  return Number.isInteger(number) && number > 0 && number <= 2147483647 ? number : undefined;
+}

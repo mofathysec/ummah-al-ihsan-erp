@@ -3,9 +3,6 @@ import { config } from "./config.js";
 import { db } from "./db.js";
 
 const settings = config();
-if (settings.production && await db.user.count({ where: { demo: true, active: true } })) {
-  throw new Error("Disable all development accounts before production startup.");
-}
 const server = createApp().listen(settings.port, settings.host, () => {
   console.log("Express ready on port " + settings.port);
 });

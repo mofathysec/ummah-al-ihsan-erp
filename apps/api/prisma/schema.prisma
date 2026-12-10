@@ -18,6 +18,7 @@ enum Role {
   EMPLOYEE
   DIRECTOR
   AUDITOR
+  CASE_MANAGER
 }
 
 enum ReceiptState {
@@ -35,6 +36,17 @@ enum ReviewState {
   APPROVED
   REJECTED
   CANCELLED
+}
+
+enum ProjectState {
+  PLANNED
+  IN_PROGRESS
+  COMPLETED
+}
+
+enum DonorKind {
+  INDIVIDUAL
+  ORGANIZATION
 }
 
 enum PaymentState {
@@ -80,6 +92,13 @@ enum RecordKind {
   EMPLOYEE
   USER
   ORGANIZATION
+  CASE_FILE
+  CASE_REFERRAL
+  CASE_REPORT
+  CASE_FOLLOWUP
+  PROJECT_STAGE
+  PROJECT_UPDATE
+  SERVICE_TYPE
 }
 
 model User {
@@ -91,9 +110,24 @@ model User {
   active       Boolean  @default(true)
   demo         Boolean  @default(false)
   createdAt    DateTime @default(now()) @db.Timestamptz(3)
+  organizationUnitId String?
+  organizationUnit   OrganizationUnit? @relation(fields: [organizationUnitId], references: [id], onDelete: SetNull)
+  caseAccess         CaseAccess?
+  caseProjects Project[] @relation("CaseProjectLead")
+  assignedCases      CaseFile[] @relation("CaseAssignee")
+  researchedCases    CaseFile[] @relation("CaseResearcher")
+  openedCases        CaseFile[] @relation("CaseCreator")
+  caseReferrals      CaseReferral[]
+  caseDeliveries     CaseDelivery[]
+  caseFollowups      CaseFollowup[]
+  plannedCaseFollowups CaseFollowup[] @relation("FollowupOwner")
+  communityEstimates CommunityEstimate[]
   employee     Employee?
   sessions     Session[]
   memberships  Membership[]
+  ledProjects  Project[]
+  projectStages ProjectStage[]
+  projectUpdates ProjectUpdate[]
   rules        ApprovalRule[]
   receipts     Receipt[]
   expenses     Expense[]
@@ -107,6 +141,7 @@ model Session {
   hash      String   @id
   userId    String
   csrf      String
+  quickDemo Boolean  @default(false)
   expiresAt DateTime @db.Timestamptz(3)
   user      User     @relation(fields: [userId], references: [id])
   @@index([userId])
@@ -123,6 +158,8 @@ model Department {
   id        String     @id @default(uuid())
   name      String     @unique
   active    Boolean    @default(true)
+  organizationUnitId String?
+  organizationUnit   OrganizationUnit? @relation(fields: [organizationUnitId], references: [id], onDelete: SetNull)
   projects  Project[]
   employees Employee[]
   rules     ApprovalRule[]
@@ -136,6 +173,7 @@ model Employee {
   email        String?
   phone        String?
   active       Boolean    @default(true)
+  hiredAt      DateTime?  @db.Date
   departmentId String
   managerId    String?
   userId       String?    @unique
@@ -150,15 +188,37 @@ model Employee {
 model Project {
   id           String     @id @default(uuid())
   name         String     @unique
+  code         String?    @unique
+  location     String?
+  draft        Boolean    @default(false)
   purpose      String
   active       Boolean    @default(true)
+  state        ProjectState @default(PLANNED)
+  leadId       String?
+  startDate    DateTime?  @db.Date
+  endDate      DateTime?  @db.Date
+  target       Decimal?   @db.Decimal(16, 2)
   departmentId String
   department   Department @relation(fields: [departmentId], references: [id])
+  lead         User?      @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  caseLeadId String?
+  caseLead User? @relation("CaseProjectLead", fields: [caseLeadId], references: [id], onDelete: SetNull)
+  programFieldId String?
+  programField ProgramField? @relation(fields: [programFieldId], references: [id], onDelete: SetNull)
+  caseReferrals CaseReferral[]
+  communityEstimates CommunityEstimate[]
   memberships  Membership[]
   expenses     Expense[]
   eligibilities FundProject[]
+  pledges      Pledge[]
+  allocations  ReceiptAllocation[]
+  stages       ProjectStage[]
+  updates      ProjectUpdate[]
+  serviceTypes ServiceProject[]
   rules        ApprovalRule[]
   @@index([departmentId])
+  @@index([leadId, state])
+  @@index([programFieldId])
 }
 
 model Membership {
@@ -186,6 +246,8 @@ model ApprovalRule {
 
 model Donor {
   id        String    @id @default(uuid())
+  number    Int       @unique @default(autoincrement())
+  kind      DonorKind @default(INDIVIDUAL)
   name      String
   phone     String?
   note      String?
@@ -213,9 +275,19 @@ model Pledge {
   amount     Decimal   @db.Decimal(16, 2)
   date       DateTime  @db.Date
   note       String?
+  monthly    Boolean  @default(false)
+  projectId  String?
+  project    Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
   donor      Donor?    @relation(fields: [donorId], references: [id])
   campaign   Campaign? @relation(fields: [campaignId], references: [id])
   receipts   Receipt[]
+  @@index([projectId])
+}
+
+model DemoDataset {
+  key           String   @id
+  version       Int
+  initializedAt DateTime @default(now()) @db.Timestamptz(3)
 }
 
 model Fund {
@@ -268,10 +340,13 @@ model ReceiptAllocation {
   fundId       String
   amount       Decimal       @db.Decimal(16, 2)
   pooled       Boolean
+  projectId    String?
+  project      Project? @relation(fields: [projectId], references: [id], onDelete: Restrict)
   receipt      Receipt       @relation(fields: [receiptId], references: [id])
   fund         Fund          @relation(fields: [fundId], references: [id])
   reservations Reservation[]
-  @@unique([receiptId, fundId, pooled])
+  @@unique([receiptId, fundId, pooled, projectId])
+  @@index([projectId])
   @@index([fundId, pooled])
 }
 
@@ -291,6 +366,7 @@ model Expense {
   reserves    Reservation[]
   payments    Payment[]
   @@index([projectId, status])
+  caseDeliveries CaseDelivery[]
 }
 
 model ExpenseLine {
@@ -468,6 +544,7 @@ model Attachment {
   storageId String     @unique
   createdAt DateTime   @default(now()) @db.Timestamptz(3)
   actor     User       @relation(fields: [actorId], references: [id])
+  caseDeliveries CaseDelivery[]
   @@index([kind, recordId])
 }
 
@@ -493,4 +570,310 @@ model Idempotency {
   createdAt   DateTime @default(now()) @db.Timestamptz(3)
   actor       User     @relation(fields: [actorId], references: [id])
   @@id([actorId, scope, key])
+}
+
+model OrganizationUnit {
+  id          String @id
+  name        String
+  parentId    String?
+  parent      OrganizationUnit? @relation("OrganizationTree", fields: [parentId], references: [id])
+  children    OrganizationUnit[] @relation("OrganizationTree")
+  departments Department[]
+  users       User[]
+  program     Program?
+  @@index([parentId])
+}
+
+model Program {
+  id     String @id
+  unitId String @unique
+  unit   OrganizationUnit @relation(fields: [unitId], references: [id])
+  fields ProgramField[]
+  serviceTypes ServiceProgram[]
+}
+
+model ProgramField {
+  id        String @id
+  name      String
+  programId String
+  program   Program @relation(fields: [programId], references: [id])
+  projects  Project[]
+  referrals CaseReferral[]
+  estimates CommunityEstimate[]
+  @@index([programId])
+}
+
+enum CaseKind {
+  INDIVIDUAL
+  HOUSEHOLD
+}
+
+enum CaseState {
+  DRAFT
+  OPEN
+  CLOSED
+}
+
+enum CasePriority {
+  LOW
+  NORMAL
+  HIGH
+  URGENT
+}
+
+enum ReferralState {
+  PENDING
+  ACCEPTED
+  RETURNED
+  DELIVERED
+  TRANSITIONED
+}
+
+enum FollowupOutcome {
+  MONITORING
+  EMPLOYED
+  SELF_EMPLOYED
+  COMMUNITY_PARTICIPATION
+}
+
+model CaseAccess {
+  userId      String @id
+  notes       Boolean @default(false)
+  attachments Boolean @default(false)
+  exportPersonal Boolean @default(false)
+  user        User @relation(fields: [userId], references: [id])
+}
+
+model BeneficiaryHousehold {
+  id      String @id @default(uuid())
+  cases   CaseFile[]
+  people  BeneficiaryPerson[]
+}
+
+model BeneficiaryPerson {
+  id          String @id @default(uuid())
+  name        String
+  householdId String?
+  household   BeneficiaryHousehold? @relation(fields: [householdId], references: [id])
+  cases       CaseMember[]
+  deliveries  CaseDelivery[]
+}
+
+model CaseFile {
+  id             String @id @default(uuid())
+  code           String @unique @default(dbgenerated("next_case_code()"))
+  kind           CaseKind
+  status         CaseState @default(DRAFT)
+  title          String
+  region         String
+  contact        String?
+  researchedOn   DateTime? @db.Date
+  researcherId   String?
+  researcher     User? @relation("CaseResearcher", fields: [researcherId], references: [id])
+  needs          String?
+  priority       CasePriority @default(NORMAL)
+  priorityReason String?
+  sensitiveNotes String?
+  plan           String?
+  nextStep       String?
+  nextOn         DateTime? @db.Date
+  householdId    String?
+  household      BeneficiaryHousehold? @relation(fields: [householdId], references: [id])
+  assigneeId     String
+  assignee       User @relation("CaseAssignee", fields: [assigneeId], references: [id])
+  createdById    String
+  createdBy      User @relation("CaseCreator", fields: [createdById], references: [id])
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+  members        CaseMember[]
+  referrals      CaseReferral[]
+  followups      CaseFollowup[]
+  @@index([assigneeId, status])
+  @@index([createdAt])
+}
+
+model CaseMember {
+  caseId       String
+  personId     String
+  relationship String?
+  case         CaseFile @relation(fields: [caseId], references: [id])
+  person       BeneficiaryPerson @relation(fields: [personId], references: [id])
+  referrals    CaseReferral[]
+  @@id([caseId, personId])
+}
+
+model CaseReferral {
+  id             String @id @default(uuid())
+  caseId         String
+  personId       String?
+  projectId      String
+  fieldId        String
+  followById     String
+  referredOn     DateTime @db.Date
+  dueOn          DateTime @db.Date
+  reason         String
+  instructions   String?
+  state          ReferralState @default(PENDING)
+  returnReason   String?
+  previousId     String? @unique
+  previousResult String?
+  case           CaseFile @relation(fields: [caseId], references: [id])
+  member         CaseMember? @relation(fields: [caseId, personId], references: [caseId, personId])
+  project        Project @relation(fields: [projectId], references: [id])
+  field          ProgramField @relation(fields: [fieldId], references: [id])
+  followBy       User @relation(fields: [followById], references: [id])
+  previous       CaseReferral? @relation("CaseTransition", fields: [previousId], references: [id])
+  next           CaseReferral? @relation("CaseTransition")
+  deliveries     CaseDelivery[]
+  followups      CaseFollowup[]
+  @@index([caseId, referredOn])
+  @@index([projectId, state, dueOn])
+}
+
+model CaseDelivery {
+  id           String @id @default(uuid())
+  referralId   String
+  personId     String?
+  deliveredOn  DateTime @db.Date
+  service      String
+  serviceTypeId String?
+  serviceType ServiceType? @relation(fields: [serviceTypeId], references: [id], onDelete: Restrict)
+  quantity     Decimal @db.Decimal(16, 2)
+  unit         String
+  result       String
+  expenseId    String?
+  evidenceId   String?
+  recordedById String
+  referral     CaseReferral @relation(fields: [referralId], references: [id])
+  person       BeneficiaryPerson? @relation(fields: [personId], references: [id])
+  expense      Expense? @relation(fields: [expenseId], references: [id])
+  evidence     Attachment? @relation(fields: [evidenceId], references: [id])
+  recordedBy   User @relation(fields: [recordedById], references: [id])
+  @@index([deliveredOn])
+  @@index([referralId, personId, deliveredOn])
+}
+
+model CaseFollowup {
+  id           String @id @default(uuid())
+  caseId       String
+  referralId   String?
+  happenedOn   DateTime @db.Date
+  outcome      FollowupOutcome
+  kind         CaseFollowupKind @default(OUTCOME)
+  recordedAt   DateTime? @default(now()) @db.Timestamptz(3)
+  summary      String?
+  nextStep     String?
+  nextOn       DateTime? @db.Date
+  nextOwnerId  String?
+  nextOwner    User? @relation("FollowupOwner", fields: [nextOwnerId], references: [id], onDelete: Restrict)
+  result       String
+  evidence     String?
+  recordedById String
+  case         CaseFile @relation(fields: [caseId], references: [id])
+  referral     CaseReferral? @relation(fields: [referralId], references: [id])
+  recordedBy   User @relation(fields: [recordedById], references: [id])
+  @@index([caseId, happenedOn])
+  @@index([referralId, outcome])
+}
+
+model CommunityEstimate {
+  id           String @id @default(uuid())
+  projectId    String
+  fieldId      String
+  region       String
+  periodFrom   DateTime @db.Date
+  periodTo     DateTime @db.Date
+  people       Int
+  source       String
+  recordedById String
+  project      Project @relation(fields: [projectId], references: [id])
+  field        ProgramField @relation(fields: [fieldId], references: [id])
+  recordedBy   User @relation(fields: [recordedById], references: [id])
+  @@unique([projectId, periodFrom, periodTo])
+  @@index([periodFrom, periodTo])
+}
+
+enum CaseFollowupKind {
+  CALL
+  VISIT
+  DOCUMENTS
+  OUTCOME
+}
+
+enum StageState {
+  NOT_STARTED
+  IN_PROGRESS
+  BLOCKED
+  COMPLETED
+}
+
+enum ProgressCondition {
+  NORMAL
+  WAITING_FUNDING
+}
+
+model ProjectStage {
+  id          String @id @default(uuid())
+  projectId   String
+  position    Int
+  name        String
+  state       StageState @default(NOT_STARTED)
+  ownerId     String?
+  expectedOn  DateTime? @db.Date
+  startedOn   DateTime? @db.Date
+  finishedOn  DateTime? @db.Date
+  blocker     String?
+  nextStep    String?
+  version     Int @default(0)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+  project     Project @relation(fields: [projectId], references: [id])
+  owner       User? @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  updates     ProjectUpdate[]
+  @@unique([projectId, position])
+  @@index([projectId, state, expectedOn])
+}
+
+model ProjectUpdate {
+  id          String @id @default(uuid())
+  projectId   String
+  stageId     String?
+  recordedById String
+  happenedOn  DateTime @db.Date
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  summary     String
+  nextStep    String?
+  dueOn       DateTime? @db.Date
+  condition   ProgressCondition @default(NORMAL)
+  reason      String?
+  project     Project @relation(fields: [projectId], references: [id])
+  stage       ProjectStage? @relation(fields: [stageId], references: [id], onDelete: Restrict)
+  recordedBy  User @relation(fields: [recordedById], references: [id])
+  @@index([projectId, happenedOn, createdAt])
+}
+
+model ServiceType {
+  id        String @id @default(uuid())
+  name      String @unique
+  unit      String
+  active    Boolean @default(true)
+  projects  ServiceProject[]
+  programs  ServiceProgram[]
+  deliveries CaseDelivery[]
+}
+
+model ServiceProject {
+  serviceTypeId String
+  projectId     String
+  serviceType   ServiceType @relation(fields: [serviceTypeId], references: [id])
+  project       Project @relation(fields: [projectId], references: [id])
+  @@id([serviceTypeId, projectId])
+  @@index([projectId])
+}
+
+model ServiceProgram {
+  serviceTypeId String
+  programId     String
+  serviceType   ServiceType @relation(fields: [serviceTypeId], references: [id])
+  program       Program @relation(fields: [programId], references: [id])
+  @@id([serviceTypeId, programId])
+  @@index([programId])
 }

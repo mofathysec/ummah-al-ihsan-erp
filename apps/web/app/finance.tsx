@@ -1,20 +1,22 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { isFinance, readsFinance, useApi, useData, type Balances, type Event, type Fund, type JournalLink, type Named, type PageData, type Tracked, type Treasury } from "./api";
-import { ActionDialog, Attachments, DataTable, Facts, Field, ListControls, PageTitle, Pagination, RecordLink, Result, Section, Timeline, day, egp, integer, labels, ltr, numeric, time, today } from "./components";
+import { ActionDialog, Attachments, DataTable, Facts, Field, ListControls, PageTitle, Pagination, RecordLink, Result, ResultCount, Section, Timeline, day, egp, integer, labels, ltr, numeric, time, today, useListLocation } from "./components";
 
 type Report = {
   asOf: string;
   totals: Balances & { cash: string; donationIncome: string; ledgerExpense: string };
   funds?: (Fund & Balances)[];
+  fundPage?: PageData<Fund & Balances>;
+  filteredTotals?: Balances;
   treasuries?: (Treasury & { balance: string })[];
 };
 type JournalLine = { id: string; debit: string; credit: string; account: { name: string; code: string }; treasury?: Named };
 type Journal = JournalLink & {
-  kind: string; reason?: string; lines: JournalLine[]; period: { label: string }; actor: Named;
+  kind: string; movementAmount?: string; reason?: string; lines: JournalLine[]; period: { label: string }; actor: Named;
   receipt?: { id: string; number: number; reference: string }; payment?: { id: string; expenseId: string; number: number; reference: string };
   transfer?: { id: string; from: Named; to: Named; reference: string; amount: string };
   reverses?: JournalLink; reversal?: JournalLink; events?: Event[]; attachments?: Tracked["attachments"];
@@ -22,42 +24,57 @@ type Journal = JournalLink & {
 
 export function FinanceReport({ compact = false }: { compact?: boolean }) {
   const { session } = useApi();
-  const report = useData<Report>("/reports/finance");
+  const location = useListLocation();
+  const search = location.params.get("search") ?? "";
   const drilldown = readsFinance(session!.user.role);
+  const report = useData<Report>("/reports/finance" + (drilldown ? "?" + new URLSearchParams({ page: String(location.page), search }) : ""));
   return <>
     {!compact && <PageTitle title="الأرصدة والتقارير" description="الأرصدة محسوبة من التحصيلات والقيود والحجوزات الفعلية."
-      action={drilldown && <a href="/api/v1/reports/finance.csv" className="secondary">تنزيل أرصدة الصناديق</a>}/>}
+      action={drilldown && <a href={"/api/v1/reports/finance.csv?" + new URLSearchParams({ search })} className="secondary">تنزيل أرصدة الصناديق</a>}/>}
     <Result result={report}>{data => <>
-      <Section title="ملخص الأرصدة"><Facts values={[
+      <Section title="ملخص الأرصدة"><p className="subtle">كل الصناديق والخزائن · الحركات المثبتة حتى {day(data.asOf)}</p><Facts values={[
         ["إيراد التبرعات", egp(data.totals.donationIncome)], ["الرصيد الدفتري للخزائن", egp(data.totals.cash)],
         ["صافي المدفوع", egp(data.totals.paid)], ["المتبقي في الصناديق", egp(data.totals.remaining)],
-        ["الحجز المتبقي", egp(data.totals.reserved)], ["التمويل المتاح", egp(data.totals.available)],
-      ]}/><p className="subtle">المتبقي = التحصيل المؤكد − صافي المدفوع. المتاح = المتبقي − الحجز غير المستخدم.</p></Section>
-      {data.funds && <Section title="أرصدة الصناديق"><DataTable headers={["الصندوق", "المحصّل", "الحجز المتبقي", "المدفوع", "المتاح", "المتبقي"]} rows={data.funds.map(row => [
-        <RecordLink href={`/journals?fundId=${row.id}`}>{row.name}</RecordLink>, egp(row.received), egp(row.reserved), egp(row.paid), egp(row.available), egp(row.remaining),
-      ])}/></Section>}
+        ["محجوز", egp(data.totals.reserved)], ["متاح للصرف", egp(data.totals.available)],
+      ]}/><p className="subtle">المتبقي = التحصيل المؤكد − صافي المدفوع. المتاح للصرف = المتبقي − الحجز غير المستخدم.</p></Section>
+      {data.funds && !compact && <Section title="أرصدة الصناديق">
+        <ListControls key={search} search={search} setSearch={value => location.update({ search: value })} placeholder="اسم الصندوق"
+          onClear={search ? location.clear : undefined}/>
+        {data.fundPage && <ResultCount count={data.fundPage.count} visible={data.funds.length}/>}
+        {search && data.filteredTotals && <Facts values={[
+          ["محصّل في كل النتائج", egp(data.filteredTotals.received)], ["متاح للصرف في كل النتائج", egp(data.filteredTotals.available)],
+        ]}/>}
+        <DataTable headers={["الصندوق", "المحصّل", "محجوز", "مدفوع", "متاح للصرف", "المتبقي"]} rows={data.funds.map(row => [
+        <RecordLink href={`/journals?fundId=${row.id}`}>{row.name}</RecordLink>,
+        <Link aria-label={`قيود التحصيل · ${row.name} · ${egp(row.received)}`} href={`/journals?fundId=${row.id}&movement=receipts`}>{egp(row.received)}</Link>,
+        <Link aria-label={`حجوزات ${row.name} · ${egp(row.reserved)}`} href={`/reports/funds/${row.id}`}>{egp(row.reserved)}</Link>,
+        <Link aria-label={`قيود الدفع · ${row.name} · ${egp(row.paid)}`} href={`/journals?fundId=${row.id}&movement=payments`}>{egp(row.paid)}</Link>,
+        <Link aria-label={`متاح للصرف · ${row.name} · ${egp(row.available)}`} href={`/reports/funds/${row.id}`}>{egp(row.available)}</Link>,
+        <Link aria-label={`حركات ${row.name} · ${egp(row.remaining)}`} href={`/journals?fundId=${row.id}`}>{egp(row.remaining)}</Link>,
+      ])}/>{data.fundPage && <Pagination data={data.fundPage} onPage={location.onPage}/>}</Section>}
       {data.treasuries && <Section title="أرصدة الخزائن والحسابات البنكية"><DataTable headers={["الخزينة", "النوع", "الرصيد"]} rows={data.treasuries.map(row => [
-        <RecordLink href={`/journals?treasuryId=${row.id}`}>{row.name}</RecordLink>, labels[row.kind], egp(row.balance),
+        <RecordLink href={`/journals?treasuryId=${row.id}`}>{row.name}</RecordLink>, labels[row.kind], <Link href={`/journals?treasuryId=${row.id}`}>{egp(row.balance)}</Link>,
       ])}/></Section>}
     </>}</Result>
   </>;
 }
 
 export function JournalList() {
-  const params = useSearchParams();
-  const fund = params.get("fundId");
-  const treasury = params.get("treasuryId");
-  const [page, setPage] = useState(1);
-  const [search, setSearch] = useState("");
-  const query = new URLSearchParams({ page: String(page), search, ...(fund ? { fundId: fund } : {}), ...(treasury ? { treasuryId: treasury } : {}) });
+  const location = useListLocation();
+  const fund = location.params.get("fundId");
+  const treasury = location.params.get("treasuryId");
+  const movement = location.params.get("movement");
+  const search = location.params.get("search") ?? "";
+  const query = new URLSearchParams({ page: String(location.page), search: numeric(search).replace(/^J-/i, ""),
+    ...(fund ? { fundId: fund } : {}), ...(treasury ? { treasuryId: treasury } : {}), ...(movement ? { movement } : {}) });
   const rows = useData<PageData<Journal>>("/journals?" + query);
-  return <><PageTitle title="القيود المحاسبية" description={fund || treasury ? "القيود المرتبطة بالرصيد المحدد." : "دفتر اليومية ومراجع المستندات."}
+  return <><PageTitle title="القيود المحاسبية" description={movement === "receipts" ? "حركات التحصيل والقيود العكسية المرتبطة." : movement === "payments" ? "حركات الدفع والقيود العكسية المرتبطة." : fund || treasury ? "القيود المرتبطة بالرصيد المحدد." : "دفتر اليومية ومراجع المستندات."}
     action={(fund || treasury) && <Link href="/journals" className="secondary">عرض كل القيود</Link>}/>
-    <Section title="دفتر اليومية"><ListControls search={search} setSearch={value => { setPage(1); setSearch(numeric(value).replace(/^J-/i, "")); }} placeholder="رقم القيد"/>
-      <Result result={rows}>{data => <><DataTable headers={["القيد", "النوع", "التاريخ", "بنود القيد", "العكس"]} rows={data.items.map(row => [
-        <RecordLink href={`/journals/${row.id}`}>{ltr(`J-${row.number}`)}</RecordLink>, labels[row.kind], day(row.date), integer(row.lines.length),
+    <Section title="دفتر اليومية"><ListControls search={search} key={search} setSearch={value => location.update({ search: value })} placeholder="رقم القيد" onClear={search || fund || treasury ? location.clear : undefined}/>
+      <Result result={rows}>{data => <><DataTable headers={["القيد", "النوع", "التاريخ", fund || treasury || movement ? "مبلغ الحركة" : "إجمالي القيد", "العكس"]} rows={data.items.map(row => [
+        <RecordLink href={location.record(row.id)}>{ltr(`J-${row.number}`)}</RecordLink>, labels[row.kind], day(row.date), egp(row.movementAmount),
         row.reversal ? <RecordLink href={`/journals/${row.reversal.id}`}>القيد العكسي</RecordLink> : "—",
-      ])}/><Pagination data={data} onPage={setPage}/></>}</Result></Section></>;
+      ])}/><Pagination data={data} onPage={location.onPage}/></>}</Result></Section></>;
 }
 
 export function JournalDetail({ id }: { id: string }) {
@@ -80,7 +97,7 @@ export function JournalDetail({ id }: { id: string }) {
     <Section title="بيانات القيد"><Facts values={[
       ["التاريخ المحاسبي", day(row.date)], ["الفترة", row.period.label], ["أثبته", row.actor.name], ["سبب العكس", row.reason],
       ["المستند", row.receipt ? <RecordLink href={`/receipts/${row.receipt.id}`}>{ltr(`R-${row.receipt.number}`)}</RecordLink>
-        : row.payment ? <RecordLink href={`/expenses/${row.payment.expenseId}`}>{ltr(`P-${row.payment.number}`)}</RecordLink> : row.transfer?.reference && ltr(row.transfer.reference)],
+        : row.payment ? <RecordLink href={`/expenses/${row.payment.expenseId}#payment-${row.payment.id}`}>{ltr(`P-${row.payment.number}`)}</RecordLink> : row.transfer?.reference && ltr(row.transfer.reference)],
       ["من الخزينة", row.transfer?.from.name], ["إلى الخزينة", row.transfer?.to.name],
       ["القيد الأصلي", row.reverses && <RecordLink href={`/journals/${row.reverses.id}`}>{ltr(`J-${row.reverses.number}`)}</RecordLink>],
       ["القيد العكسي", row.reversal && <RecordLink href={`/journals/${row.reversal.id}`}>{ltr(`J-${row.reversal.number}`)}</RecordLink>],
@@ -116,7 +133,7 @@ export function TransferForm() {
 
 type Reconciliation = {
   page: number; movementPage: number; pageSize: number; statementCount: number;
-  treasury: Treasury; statementTotal: string; ledgerTotal: string; difference: string; openStatementCount: number; openMovementCount: number;
+  treasury: Treasury; statementTotal: string; ledgerTotal: string; difference: string; unmatchedStatementTotal: string; unmatchedLedgerTotal: string; openStatementCount: number; openMovementCount: number;
   statements: { id: string; reference: string; amount: string; date: string; line?: { journalId: string } }[];
   movements: { id: string; amount: string; journal: JournalLink & { kind: string } }[];
 };
@@ -150,8 +167,9 @@ export function Reconcile() {
     {selected && <Result result={result}>{data => <>
       <Section title="مجاميع التسوية"><Facts values={[
         ["إجمالي جانب الكشف", egp(data.statementTotal)], ["إجمالي جانب الدفتر", egp(data.ledgerTotal)], ["فرق المجاميع", egp(data.difference)],
-        ["أسطر كشف غير مطابقة", integer(data.openStatementCount)], ["حركات دفترية غير مطابقة", integer(data.openMovementCount)],
-      ]}/></Section>
+        ["أسطر كشف غير مطابقة", integer(data.openStatementCount)], ["صافي الكشف غير المطابق", egp(data.unmatchedStatementTotal)],
+        ["حركات دفترية غير مطابقة", integer(data.openMovementCount)], ["صافي الدفتر غير المطابق", egp(data.unmatchedLedgerTotal)],
+      ]}/><p className="subtle">فرق المجاميع يساوي صافي الكشف غير المطابق مطروحاً منه صافي الدفتر غير المطابق. افتح السطر أو القيد لمراجعة مصدر الحركة.</p></Section>
       <Section title="أسطر كشف الحساب"><DataTable headers={["المرجع", "التاريخ", "المبلغ", "المطابقة"]} rows={data.statements.map(row => [
         <RecordLink href={`/reconciliation/statement/${row.id}`}>{ltr(row.reference)}</RecordLink>, day(row.date), egp(row.amount),
         row.line ? <div className="actions"><RecordLink href={`/journals/${row.line.journalId}`}>القيد المطابق</RecordLink>
@@ -256,5 +274,29 @@ export function StatementDetail({ id }: { id: string }) {
       <Pagination data={data} onPage={setPage}/>
     </>}</Result></Section>}
     <Timeline events={row.events}/>
+  </>}</Result>;
+}
+
+type FundReservation = { id: string; createdAt: string; expense: { id: string; number: number; purpose: string }; amount: string;
+  released: string; paid: string; reserved: string; specificallyAssigned: boolean };
+
+export function FundReport({ id }: { id: string }) {
+  const [page, setPage] = useState(1);
+  const result = useData<Balances & PageData<FundReservation> & { fund: Fund }>(`/reports/funds/${id}?page=${page}`);
+  return <Result result={result}>{report => <>
+    <PageTitle title={report.fund.name} description="حركات الصندوق وأثر الحجوزات على الرصيد المتاح"
+      action={<Link className="secondary" href="/reports">العودة إلى الأرصدة والتقارير</Link>}/>
+    <Section title="أرصدة الصندوق" action={<RecordLink href={`/journals?fundId=${id}`}>القيود المحاسبية</RecordLink>}>
+      <Facts values={[["المحصّل", egp(report.received)], ["محجوز", egp(report.reserved)], ["مدفوع", egp(report.paid)],
+        ["متاح للصرف", egp(report.available)], ["المتبقي", egp(report.remaining)]]}/>
+    </Section>
+    <Section title="حركات الحجز">
+      <DataTable headers={["طلب الصرف", "تاريخ الحجز", "المصدر", "الأصل", "المحرر", "محجوز", "مدفوع"]} rows={report.items.map(row => [
+        <RecordLink href={`/expenses/${row.expense.id}#expense-funding`}>{ltr(`E-${row.expense.number}`)} · {row.expense.purpose}</RecordLink>,
+        day(row.createdAt), row.specificallyAssigned ? "تخصيص مباشر" : "تمويل مجمّع", egp(row.amount), egp(row.released),
+        egp(row.reserved), egp(row.paid),
+      ])}/>
+      <Pagination data={report} onPage={setPage}/>
+    </Section>
   </>}</Result>;
 }
